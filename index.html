@@ -1,0 +1,697 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+<title>Our Budget</title>
+<style>
+  :root {
+    --teal: #0071e3; --teal-dark: #0051a2; --teal-bg: #f5f5f7; --teal-ring: #d2d2d7;
+    --red: #ff3b30; --red-bg: rgba(255,59,48,0.08); --red-ring: rgba(255,59,48,0.18);
+    --amber: #ff9500; --amber-bg: rgba(255,149,0,0.08); --amber-ring: rgba(255,149,0,0.18);
+    --slate-900: #1d1d1f; --slate-700: #424245; --slate-500: #6e6e73; --slate-400: #86868b;
+    --slate-200: #d2d2d7; --slate-100: #f5f5f7; --bg: #ffffff;
+  }
+  * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    background: var(--bg); color: var(--slate-900); letter-spacing: -0.011em;
+  }
+  #app { max-width: 480px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+  header.topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 1.5rem 1.5rem 0.75rem;
+  }
+  header.topbar .title { font-size: 0.95rem; font-weight: 600; color: var(--slate-900); letter-spacing: -0.01em; }
+  header.topbar button.btn-ghost { font-size: 0.8rem; font-weight: 400; color: var(--slate-400); }
+  main { flex: 1; overflow-y: auto; padding: 0.25rem 1.5rem 6.5rem; }
+  h1.page-title { font-size: 2rem; font-weight: 600; letter-spacing: -0.02em; margin: 0.5rem 0 1.25rem; color: var(--slate-900); }
+  .row-between { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.25rem; }
+  .card {
+    background: var(--slate-100); border-radius: 1.25rem; padding: 1.25rem;
+    border: none; margin-bottom: 0.75rem;
+  }
+  .card.tone-teal { background: var(--slate-900); color: #fff; }
+  .card.tone-amber { background: var(--amber-bg); }
+  .card.tone-red { background: var(--red-bg); }
+  .card a, .card button.link { all: unset; cursor: pointer; display: block; width: 100%; text-align: left; }
+  .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  .label-xs { font-size: 0.7rem; font-weight: 600; color: var(--slate-500); margin: 0; text-transform: uppercase; letter-spacing: 0.04em; }
+  .value-lg { font-size: 1.7rem; font-weight: 600; letter-spacing: -0.015em; margin: 0.3rem 0 0; }
+  .value-md { font-size: 1.2rem; font-weight: 600; letter-spacing: -0.01em; margin: 0.3rem 0 0; }
+  .sub { font-size: 0.75rem; color: var(--slate-400); margin: 0.35rem 0 0; font-weight: 400; }
+  .progress { height: 0.3rem; width: 100%; background: var(--slate-200); border-radius: 999px; overflow: hidden; margin-top: 0.6rem; }
+  .progress > div { height: 100%; border-radius: 999px; background: var(--teal); transition: width 0.3s ease; }
+  .progress.red > div { background: var(--red); }
+  .progress.amber > div { background: var(--amber); }
+  button {
+    font-family: inherit; border: none; border-radius: 980px; font-weight: 500; font-size: 0.9rem;
+    padding: 0.7rem 1.3rem; cursor: pointer; transition: background 0.2s ease, opacity 0.2s ease;
+    letter-spacing: -0.005em;
+  }
+  .btn-primary { background: var(--teal); color: #fff; }
+  .btn-primary:hover { background: var(--teal-dark); }
+  .btn-secondary { background: var(--slate-100); color: var(--slate-900); }
+  .btn-secondary:hover { background: var(--slate-200); }
+  .btn-danger { background: var(--red-bg); color: var(--red); }
+  .btn-danger:hover { background: var(--red-ring); }
+  .btn-ghost { background: transparent; color: var(--teal); padding: 0.4rem 0.6rem; }
+  .btn-ghost:hover { color: var(--teal-dark); }
+  .btn-block { width: 100%; }
+  .btn-sm { padding: 0.45rem 0.9rem; font-size: 0.8rem; }
+  .btn-row { display: flex; gap: 0.6rem; margin-top: 0.75rem; }
+  .empty {
+    border: none; background: var(--slate-100); border-radius: 1.25rem; padding: 2.5rem 1.5rem; text-align: center;
+    color: var(--slate-500); display: flex; flex-direction: column; gap: 1rem; align-items: center;
+  }
+  nav.tabbar {
+    position: fixed; bottom: 0; left: 50%; transform: translateX(-50%); width: 100%; max-width: 480px;
+    background: rgba(255,255,255,0.82); backdrop-filter: saturate(180%) blur(20px); border-top: 1px solid rgba(0,0,0,0.08);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  nav.tabbar .tabs { display: flex; justify-content: space-around; padding: 0.4rem 0; }
+  nav.tabbar button.tab {
+    all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    font-size: 10.5px; font-weight: 500; color: var(--slate-400); padding: 0.3rem 0.2rem; border-radius: 0.75rem;
+    letter-spacing: 0;
+  }
+  nav.tabbar button.tab.active { color: var(--slate-900); }
+  nav.tabbar button.tab .icon { font-size: 1.1rem; }
+  label.field { display: block; margin-bottom: 1rem; }
+  label.field span { display: block; font-size: 0.8rem; font-weight: 500; color: var(--slate-500); margin-bottom: 0.4rem; }
+  label.field input, label.field select {
+    width: 100%; border: 1px solid var(--slate-200); border-radius: 0.85rem; padding: 0.7rem 0.85rem;
+    font-size: 1rem; font-family: inherit; outline: none; background: #fff; color: var(--slate-900);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  label.field input:focus, label.field select:focus { border-color: var(--teal); box-shadow: 0 0 0 4px rgba(0,113,227,0.12); }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+  #overlay {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: none;
+    align-items: flex-end; justify-content: center; z-index: 50; backdrop-filter: blur(2px);
+  }
+  #overlay.open { display: flex; }
+  #sheet {
+    background: #fff; width: 100%; max-width: 480px; max-height: 90vh; overflow-y: auto;
+    border-radius: 1.75rem 1.75rem 0 0; padding: 1.5rem 1.5rem 2.25rem;
+  }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1.25rem; }
+  .sheet-head h2 { font-size: 1.3rem; font-weight: 600; letter-spacing: -0.015em; margin: 0; }
+  .sheet-head button.close {
+    all: unset; cursor: pointer; color: var(--slate-500); font-size: 0.8rem; width: 1.75rem; height: 1.75rem;
+    display: flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--slate-100);
+  }
+  .checkin-row { display: flex; align-items: center; gap: 0.5rem; }
+  .checkin-row .field { flex: 1; margin-bottom: 0; }
+  .rec-item { display: flex; align-items: flex-start; gap: 0.65rem; }
+  .dot { width: 0.5rem; height: 0.5rem; border-radius: 999px; margin-top: 0.4rem; flex-shrink: 0; }
+  .dot.high { background: var(--red); }
+  .dot.medium { background: var(--amber); }
+  .dot.low { background: var(--slate-400); }
+  .dot.good { background: #34c759; }
+  .rec-card.high { background: var(--red-bg); color: #d70015; }
+  .rec-card.medium { background: var(--amber-bg); color: #c93400; }
+  .rec-card.low { background: var(--slate-100); color: var(--slate-700); }
+  .rec-card.good { background: rgba(52,199,89,0.1); color: #1e7a37; }
+  .rec-card p { margin: 0; }
+  .rec-card p.title { font-weight: 600; letter-spacing: -0.01em; }
+  .rec-card p.detail { font-size: 0.85rem; opacity: 0.85; margin-top: 0.25rem; font-weight: 400; }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="overlay" onclick="if (event.target === this) closeSheet()">
+  <div id="sheet"></div>
+</div>
+<script>
+/* ---------- state ---------- */
+const STORAGE_KEY = 'familyBudgetV1';
+const FREQ_TO_MONTHLY = { weekly: 52 / 12, biweekly: 26 / 12, monthly: 1, yearly: 1 / 12 };
+
+function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch (e) {}
+  return { cards: [], expenses: [], income: [], goals: [], history: [], tab: 'dashboard' };
+}
+
+let state = loadState();
+
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  render();
+}
+
+function uid() {
+  return (crypto.randomUUID ? crypto.randomUUID() : 'id-' + Date.now() + '-' + Math.random());
+}
+
+function fmt(n) {
+  return Number(n || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+}
+
+function ordinal(n) {
+  n = Number(n);
+  if (n >= 11 && n <= 13) return 'th';
+  switch (n % 10) { case 1: return 'st'; case 2: return 'nd'; case 3: return 'rd'; default: return 'th'; }
+}
+
+function todayISO() {
+  const d = new Date();
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+function daysAgo(dateStr) {
+  const diff = Date.now() - new Date(dateStr + 'T00:00:00').getTime();
+  return Math.max(0, Math.floor(diff / 86400000));
+}
+
+function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+
+function daysUntilDueDay(dueDay, today) {
+  const start = startOfDay(today);
+  let candidate = new Date(start.getFullYear(), start.getMonth(), dueDay);
+  if (candidate < start) candidate = new Date(start.getFullYear(), start.getMonth() + 1, dueDay);
+  return Math.round((candidate - start) / 86400000);
+}
+
+/* ---------- recommendations engine ---------- */
+function priorBalances() {
+  const byCard = {};
+  for (const h of state.history) {
+    (byCard[h.cardId] = byCard[h.cardId] || []).push(h);
+  }
+  const prior = {};
+  for (const cardId in byCard) {
+    const entries = byCard[cardId].slice().sort((a, b) => a.date.localeCompare(b.date));
+    if (entries.length >= 2) prior[cardId] = Number(entries[entries.length - 2].balance);
+  }
+  return prior;
+}
+
+function lastCheckinDate() {
+  return state.history.reduce((latest, h) => (!latest || h.date > latest ? h.date : latest), null);
+}
+
+function buildRecommendations(cardsOverride) {
+  const cards = cardsOverride || state.cards;
+  const expenses = state.expenses;
+  const income = state.income;
+  const goals = state.goals;
+  const prior = priorBalances();
+  const today = new Date();
+  const recs = [];
+
+  const monthlyIncome = income.reduce((s, i) => s + Number(i.amount) * FREQ_TO_MONTHLY[i.frequency], 0);
+  const monthlyExpenses = expenses.reduce((s, e) => s + Number(e.amount), 0);
+  const netMonthly = monthlyIncome - monthlyExpenses;
+  const netWeekly = netMonthly / (52 / 12);
+
+  if (netMonthly < 0) {
+    recs.push({ id: 'overspend', severity: 'high', title: `You're short ${fmt(-netMonthly)} this month`,
+      detail: 'Fixed bills exceed income before any debt payments or savings. Worth trimming a bill or finding extra income before paying down cards.' });
+  }
+
+  const dueSoon = []
+    .concat(cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
+    .concat(expenses.filter(e => e.dueDay).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .filter(d => d.daysUntil <= 7)
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+
+  dueSoon.forEach(d => {
+    const when = d.daysUntil <= 0 ? 'today' : d.daysUntil === 1 ? 'tomorrow' : `in ${d.daysUntil} days`;
+    recs.push({ id: 'due-' + d.name, severity: d.daysUntil <= 2 ? 'high' : 'medium', title: `${d.name} due ${when}`, detail: `${fmt(d.amount)} due` });
+  });
+
+  const overUtilized = cards
+    .filter(c => Number(c.limit) > 0 && Number(c.balance) / Number(c.limit) > 0.7)
+    .sort((a, b) => (Number(b.balance) / Number(b.limit)) - (Number(a.balance) / Number(a.limit)));
+
+  overUtilized.forEach(c => {
+    const util = (Number(c.balance) / Number(c.limit)) * 100;
+    const target = Number(c.limit) * 0.3;
+    const toCut = Math.max(0, Number(c.balance) - target);
+    recs.push({ id: 'util-' + c.id, severity: 'high', title: `${c.name} is at ${util.toFixed(0)}% utilization`,
+      detail: `Paying it down by ${fmt(toCut)} would bring it under the 30% mark that credit scores favor.` });
+  });
+
+  const payoffTarget = cards.filter(c => Number(c.balance) > 0 && c.apr != null && c.apr !== '')
+    .sort((a, b) => Number(b.apr) - Number(a.apr))[0];
+
+  if (payoffTarget && netWeekly > 0) {
+    const suggested = netWeekly * 0.7;
+    recs.push({ id: 'avalanche-' + payoffTarget.id, severity: 'medium', title: `Put extra cash toward ${payoffTarget.name}`,
+      detail: `It carries your highest APR (${payoffTarget.apr}%) — paying it down first saves the most interest. You have roughly ${fmt(netWeekly)} in discretionary cash this week; consider ${fmt(suggested)} extra toward this card.` });
+  }
+
+  goals.forEach(g => {
+    const remaining = Number(g.target) - Number(g.current);
+    if (remaining <= 0) {
+      recs.push({ id: 'goal-done-' + g.id, severity: 'good', title: `${g.name} goal reached`, detail: `You've saved ${fmt(Number(g.current))} — nice work.` });
+      return;
+    }
+    if (g.targetDate) {
+      const daysLeft = Math.max(1, Math.round((new Date(g.targetDate) - startOfDay(today)) / 86400000));
+      const weeksLeft = Math.max(1, daysLeft / 7);
+      const neededWeekly = remaining / weeksLeft;
+      recs.push({ id: 'goal-' + g.id, severity: neededWeekly > netWeekly * 0.3 ? 'medium' : 'low',
+        title: `${g.name}: save ~${fmt(neededWeekly)}/week`, detail: `To reach ${fmt(Number(g.target))} by ${new Date(g.targetDate).toLocaleDateString()}.` });
+    }
+  });
+
+  cards.forEach(c => {
+    const p = prior[c.id];
+    if (p == null) return;
+    const delta = Number(c.balance) - p;
+    if (Math.abs(delta) < 1) return;
+    recs.push({ id: 'trend-' + c.id, severity: delta > 0 ? 'medium' : 'good',
+      title: delta > 0 ? `${c.name} is up ${fmt(delta)}` : `${c.name} is down ${fmt(-delta)}`,
+      detail: delta > 0 ? 'since your last check-in' : 'since your last check-in — keep it up' });
+  });
+
+  if (recs.length === 0) {
+    recs.push({ id: 'all-good', severity: 'good', title: "You're in good shape this week",
+      detail: 'No bills due soon, utilization is healthy, and your goals are on pace.' });
+  }
+
+  const rank = { high: 0, medium: 1, low: 2, good: 3 };
+  return recs.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+/* ---------- sheet (modal) ---------- */
+function openSheet(title, bodyHtml) {
+  document.getElementById('sheet').innerHTML = `
+    <div class="sheet-head"><h2>${title}</h2><button class="close" onclick="closeSheet()">✕</button></div>
+    ${bodyHtml}`;
+  document.getElementById('overlay').classList.add('open');
+}
+function closeSheet() { document.getElementById('overlay').classList.remove('open'); }
+
+/* ---------- entity forms: credit cards ---------- */
+function openCardForm(id) {
+  const c = id ? state.cards.find(c => c.id === id) : null;
+  openSheet(c ? 'Edit card' : 'Add credit card', `
+    <form onsubmit="return submitCard(event, '${id || ''}')">
+      <label class="field"><span>Card name</span><input name="name" required placeholder="e.g. Chase Sapphire" value="${c ? c.name : ''}" /></label>
+      <div class="field-row">
+        <label class="field"><span>Current balance</span><input name="balance" type="number" step="0.01" required value="${c ? c.balance : ''}" /></label>
+        <label class="field"><span>Credit limit</span><input name="limit" type="number" step="0.01" value="${c ? c.limit : ''}" /></label>
+      </div>
+      <div class="field-row">
+        <label class="field"><span>APR % (optional)</span><input name="apr" type="number" step="0.01" value="${c && c.apr != null ? c.apr : ''}" /></label>
+        <label class="field"><span>Due day (optional)</span><input name="dueDay" type="number" min="1" max="31" value="${c && c.dueDay != null ? c.dueDay : ''}" /></label>
+      </div>
+      <div class="btn-row">
+        ${c ? `<button type="button" class="btn-danger" onclick="deleteCard('${id}')">Delete</button>` : ''}
+        <button type="submit" class="btn-primary btn-block">${c ? 'Save changes' : 'Add card'}</button>
+      </div>
+    </form>`);
+}
+function submitCard(e, id) {
+  e.preventDefault();
+  const f = e.target;
+  const balance = Number(f.balance.value) || 0;
+  const payload = { name: f.name.value, balance, limit: Number(f.limit.value) || 0,
+    apr: f.apr.value ? Number(f.apr.value) : null, dueDay: f.dueDay.value ? Number(f.dueDay.value) : null };
+  if (id) {
+    Object.assign(state.cards.find(c => c.id === id), payload);
+  } else {
+    payload.id = uid();
+    state.cards.push(payload);
+    id = payload.id;
+  }
+  state.history.push({ id: uid(), cardId: id, balance, date: todayISO() });
+  closeSheet();
+  save();
+  return false;
+}
+function deleteCard(id) {
+  if (!confirm('Delete this card?')) return;
+  state.cards = state.cards.filter(c => c.id !== id);
+  state.history = state.history.filter(h => h.cardId !== id);
+  closeSheet();
+  save();
+}
+
+/* ---------- entity forms: fixed expenses ---------- */
+const CATEGORIES = ['Housing', 'Utilities', 'Insurance', 'Subscriptions', 'Loan', 'Other'];
+function openExpenseForm(id) {
+  const x = id ? state.expenses.find(e => e.id === id) : null;
+  openSheet(x ? 'Edit bill' : 'Add fixed expense', `
+    <form onsubmit="return submitExpense(event, '${id || ''}')">
+      <label class="field"><span>Name</span><input name="name" required placeholder="e.g. Rent, Netflix" value="${x ? x.name : ''}" /></label>
+      <div class="field-row">
+        <label class="field"><span>Monthly amount</span><input name="amount" type="number" step="0.01" required value="${x ? x.amount : ''}" /></label>
+        <label class="field"><span>Due day (optional)</span><input name="dueDay" type="number" min="1" max="31" value="${x && x.dueDay != null ? x.dueDay : ''}" /></label>
+      </div>
+      <label class="field"><span>Category</span>
+        <select name="category">
+          <option value="">Uncategorized</option>
+          ${CATEGORIES.map(c => `<option ${x && x.category === c ? 'selected' : ''}>${c}</option>`).join('')}
+        </select>
+      </label>
+      <div class="btn-row">
+        ${x ? `<button type="button" class="btn-danger" onclick="deleteExpense('${id}')">Delete</button>` : ''}
+        <button type="submit" class="btn-primary btn-block">${x ? 'Save changes' : 'Add bill'}</button>
+      </div>
+    </form>`);
+}
+function submitExpense(e, id) {
+  e.preventDefault();
+  const f = e.target;
+  const payload = { name: f.name.value, amount: Number(f.amount.value) || 0,
+    dueDay: f.dueDay.value ? Number(f.dueDay.value) : null, category: f.category.value || null };
+  if (id) Object.assign(state.expenses.find(x => x.id === id), payload);
+  else { payload.id = uid(); state.expenses.push(payload); }
+  closeSheet();
+  save();
+  return false;
+}
+function deleteExpense(id) {
+  if (!confirm('Delete this bill?')) return;
+  state.expenses = state.expenses.filter(x => x.id !== id);
+  closeSheet();
+  save();
+}
+
+/* ---------- entity forms: income ---------- */
+function openIncomeForm(id) {
+  const x = id ? state.income.find(i => i.id === id) : null;
+  openSheet(x ? 'Edit income source' : 'Add income source', `
+    <form onsubmit="return submitIncome(event, '${id || ''}')">
+      <label class="field"><span>Name</span><input name="name" required placeholder="e.g. Paycheck, Side gig" value="${x ? x.name : ''}" /></label>
+      <div class="field-row">
+        <label class="field"><span>Amount</span><input name="amount" type="number" step="0.01" required value="${x ? x.amount : ''}" /></label>
+        <label class="field"><span>Frequency</span>
+          <select name="frequency">
+            ${['weekly', 'biweekly', 'monthly', 'yearly'].map(f => `<option value="${f}" ${x && x.frequency === f ? 'selected' : ''}>${f}</option>`).join('')}
+          </select>
+        </label>
+      </div>
+      <div class="btn-row">
+        ${x ? `<button type="button" class="btn-danger" onclick="deleteIncome('${id}')">Delete</button>` : ''}
+        <button type="submit" class="btn-primary btn-block">${x ? 'Save changes' : 'Add income'}</button>
+      </div>
+    </form>`);
+}
+function submitIncome(e, id) {
+  e.preventDefault();
+  const f = e.target;
+  const payload = { name: f.name.value, amount: Number(f.amount.value) || 0, frequency: f.frequency.value };
+  if (id) Object.assign(state.income.find(i => i.id === id), payload);
+  else { payload.id = uid(); state.income.push(payload); }
+  closeSheet();
+  save();
+  return false;
+}
+function deleteIncome(id) {
+  if (!confirm('Delete this income source?')) return;
+  state.income = state.income.filter(i => i.id !== id);
+  closeSheet();
+  save();
+}
+
+/* ---------- entity forms: savings goals ---------- */
+function openGoalForm(id) {
+  const g = id ? state.goals.find(g => g.id === id) : null;
+  openSheet(g ? 'Edit goal' : 'Add savings goal', `
+    <form onsubmit="return submitGoal(event, '${id || ''}')">
+      <label class="field"><span>Goal name</span><input name="name" required placeholder="e.g. Emergency fund" value="${g ? g.name : ''}" /></label>
+      <div class="field-row">
+        <label class="field"><span>Target amount</span><input name="target" type="number" step="0.01" required value="${g ? g.target : ''}" /></label>
+        <label class="field"><span>Already saved</span><input name="current" type="number" step="0.01" value="${g ? g.current : ''}" /></label>
+      </div>
+      <label class="field"><span>Target date (optional)</span><input name="targetDate" type="date" value="${g && g.targetDate ? g.targetDate : ''}" /></label>
+      <div class="btn-row">
+        ${g ? `<button type="button" class="btn-danger" onclick="deleteGoal('${id}')">Delete</button>` : ''}
+        <button type="submit" class="btn-primary btn-block">${g ? 'Save changes' : 'Add goal'}</button>
+      </div>
+    </form>`);
+}
+function submitGoal(e, id) {
+  e.preventDefault();
+  const f = e.target;
+  const payload = { name: f.name.value, target: Number(f.target.value) || 0, current: Number(f.current.value) || 0, targetDate: f.targetDate.value || null };
+  if (id) Object.assign(state.goals.find(g => g.id === id), payload);
+  else { payload.id = uid(); state.goals.push(payload); }
+  closeSheet();
+  save();
+  return false;
+}
+function deleteGoal(id) {
+  if (!confirm('Delete this goal?')) return;
+  state.goals = state.goals.filter(g => g.id !== id);
+  closeSheet();
+  save();
+}
+function openAddFundsForm(id) {
+  const g = state.goals.find(g => g.id === id);
+  openSheet(`Add funds to ${g.name}`, `
+    <form onsubmit="return submitAddFunds(event, '${id}')">
+      <label class="field"><span>Amount to add</span><input name="amount" type="number" step="0.01" required autofocus /></label>
+      <button type="submit" class="btn-primary btn-block">Add funds</button>
+    </form>`);
+}
+function submitAddFunds(e, id) {
+  e.preventDefault();
+  const g = state.goals.find(g => g.id === id);
+  g.current = Number(g.current) + (Number(e.target.amount.value) || 0);
+  closeSheet();
+  save();
+  return false;
+}
+
+/* ---------- weekly check-in ---------- */
+let checkinValues = null;
+let checkinResults = null;
+
+function openCheckinTab() {
+  if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
+  checkinResults = null;
+}
+function updateCheckinValue(id, value) { checkinValues[id] = value; }
+function submitCheckin() {
+  const updatedCards = state.cards.map(c => ({ ...c, balance: Number(checkinValues[c.id] ?? c.balance) || 0 }));
+  updatedCards.forEach(c => {
+    Object.assign(state.cards.find(x => x.id === c.id), { balance: c.balance });
+    state.history.push({ id: uid(), cardId: c.id, balance: c.balance, date: todayISO() });
+  });
+  checkinResults = buildRecommendations(updatedCards);
+  checkinValues = null;
+  save();
+}
+
+/* ---------- page renders ---------- */
+function setTab(tab) {
+  state.tab = tab;
+  if (tab === 'checkin') openCheckinTab();
+  save();
+}
+
+function renderDashboard() {
+  const cards = state.cards, expenses = state.expenses, income = state.income, goals = state.goals;
+  const totalDebt = cards.reduce((s, c) => s + Number(c.balance), 0);
+  const totalLimit = cards.reduce((s, c) => s + Number(c.limit), 0);
+  const utilization = totalLimit > 0 ? (totalDebt / totalLimit) * 100 : 0;
+  const monthlyExpenses = expenses.reduce((s, e) => s + Number(e.amount), 0);
+  const monthlyIncome = income.reduce((s, i) => s + Number(i.amount) * FREQ_TO_MONTHLY[i.frequency], 0);
+  const netCashFlow = monthlyIncome - monthlyExpenses;
+  const totalSaved = goals.reduce((s, g) => s + Number(g.current), 0);
+  const totalGoalTarget = goals.reduce((s, g) => s + Number(g.target), 0);
+  const lastCheckin = lastCheckinDate();
+  const checkinDays = lastCheckin ? daysAgo(lastCheckin) : null;
+  const overdue = checkinDays == null || checkinDays >= 7;
+  const recs = cards.length > 0 ? buildRecommendations() : [];
+
+  return `
+    <h1 class="page-title">This month</h1>
+    ${cards.length > 0 ? `
+      <div class="card ${overdue ? 'tone-amber' : ''}">
+        <button class="link" onclick="setTab('checkin')">
+          <div class="row-between" style="margin-bottom:0;">
+            <div>
+              <p style="font-weight:700; margin:0;">Weekly check-in</p>
+              <p class="sub" style="margin-top:2px;">${lastCheckin == null ? "You haven't checked in yet" : checkinDays === 0 ? 'Checked in today' : `Last checked in ${checkinDays} day${checkinDays === 1 ? '' : 's'} ago`}</p>
+            </div>
+            <span style="font-weight:700; color:var(--teal-dark); font-size:0.85rem;">Update →</span>
+          </div>
+        </button>
+      </div>` : ''}
+    ${recs.length > 0 ? `
+      <div class="card">
+        <p class="label-xs">This week</p>
+        <div style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.5rem;">
+          ${recs.slice(0, 3).map(r => `<div class="rec-item"><span class="dot ${r.severity}"></span><p style="margin:0; font-size:0.9rem;">${r.title}</p></div>`).join('')}
+        </div>
+      </div>` : ''}
+    <div class="card tone-teal">
+      <p style="margin:0; font-size:0.85rem; opacity:0.8;">Net cash flow</p>
+      <p style="margin:0.2rem 0 0; font-size:1.8rem; font-weight:800;">${netCashFlow >= 0 ? '+' : ''}${fmt(netCashFlow)}</p>
+      <p style="margin:0.3rem 0 0; font-size:0.75rem; opacity:0.75;">${fmt(monthlyIncome)} income − ${fmt(monthlyExpenses)} fixed expenses</p>
+    </div>
+    <div class="grid-2">
+      <div class="card"><button class="link" onclick="setTab('cards')">
+        <p class="label-xs">Credit card debt</p><p class="value-md">${fmt(totalDebt)}</p>
+        ${totalLimit > 0 ? `<div class="progress ${utilization > 70 ? 'red' : utilization > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, utilization)}%"></div></div><p class="sub">${utilization.toFixed(0)}% utilized</p>` : ''}
+      </button></div>
+      <div class="card"><button class="link" onclick="setTab('bills')">
+        <p class="label-xs">Fixed bills / mo</p><p class="value-md">${fmt(monthlyExpenses)}</p><p class="sub">${expenses.length} recurring</p>
+      </button></div>
+      <div class="card"><button class="link" onclick="setTab('income')">
+        <p class="label-xs">Income / mo</p><p class="value-md">${fmt(monthlyIncome)}</p><p class="sub">${income.length} source${income.length === 1 ? '' : 's'}</p>
+      </button></div>
+      <div class="card"><button class="link" onclick="setTab('goals')">
+        <p class="label-xs">Savings goals</p><p class="value-md">${fmt(totalSaved)}</p>
+        ${totalGoalTarget > 0 ? `<div class="progress"><div style="width:${Math.min(100, (totalSaved / totalGoalTarget) * 100)}%"></div></div><p class="sub">of ${fmt(totalGoalTarget)} target</p>` : ''}
+      </button></div>
+    </div>
+    ${cards.length === 0 && expenses.length === 0 && income.length === 0 && goals.length === 0 ? `
+      <div class="card" style="text-align:center; font-size:0.9rem; color:var(--slate-500);">
+        Nothing here yet — add your first credit card, bill, income source, or goal from the tabs below.
+      </div>` : ''}
+  `;
+}
+
+function renderCards() {
+  const cards = state.cards;
+  const totalDebt = cards.reduce((s, c) => s + Number(c.balance), 0);
+  const totalLimit = cards.reduce((s, c) => s + Number(c.limit), 0);
+  return `
+    <div class="row-between"><h1 class="page-title" style="margin:0;">Credit Cards</h1><button class="btn-primary btn-sm" onclick="openCardForm()">+ Add</button></div>
+    ${cards.length > 0 ? `
+      <div class="card">
+        <p class="label-xs">Total across all cards</p><p class="value-lg">${fmt(totalDebt)}</p>
+        ${totalLimit > 0 ? `<div class="progress ${(totalDebt / totalLimit) > 0.7 ? 'red' : ''}"><div style="width:${Math.min(100, (totalDebt / totalLimit) * 100)}%"></div></div><p class="sub">${fmt(totalDebt)} of ${fmt(totalLimit)} limit</p>` : ''}
+      </div>` : ''}
+    ${cards.length === 0 ? `
+      <div class="empty"><p>No credit cards yet. Add one to start tracking balances and utilization.</p><button class="btn-primary" onclick="openCardForm()">Add your first card</button></div>` :
+      cards.map(c => {
+        const util = c.limit > 0 ? (Number(c.balance) / Number(c.limit)) * 100 : 0;
+        return `<div class="card"><button class="link" onclick="openCardForm('${c.id}')">
+          <div class="row-between" style="margin-bottom:0;"><p style="font-weight:700; margin:0;">${c.name}</p><p style="font-weight:700; margin:0;">${fmt(c.balance)}</p></div>
+          ${c.limit > 0 ? `<div class="progress ${util > 70 ? 'red' : util > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, util)}%"></div></div>
+          <p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)} limit${c.apr != null ? ` · ${c.apr}% APR` : ''}${c.dueDay != null ? ` · due on the ${c.dueDay}${ordinal(c.dueDay)}` : ''}</p>` : ''}
+        </button></div>`;
+      }).join('')}
+  `;
+}
+
+function renderBills() {
+  const expenses = state.expenses;
+  const total = expenses.reduce((s, e) => s + Number(e.amount), 0);
+  const sorted = expenses.slice().sort((a, b) => (a.dueDay ?? 99) - (b.dueDay ?? 99));
+  return `
+    <div class="row-between"><h1 class="page-title" style="margin:0;">Fixed Expenses</h1><button class="btn-primary btn-sm" onclick="openExpenseForm()">+ Add</button></div>
+    ${expenses.length > 0 ? `<div class="card"><p class="label-xs">Total fixed expenses / month</p><p class="value-lg">${fmt(total)}</p></div>` : ''}
+    ${expenses.length === 0 ? `
+      <div class="empty"><p>No recurring bills yet. Add rent, subscriptions, insurance, and loan payments.</p><button class="btn-primary" onclick="openExpenseForm()">Add your first bill</button></div>` :
+      sorted.map(x => `<div class="card"><button class="link" onclick="openExpenseForm('${x.id}')">
+        <div class="row-between" style="margin-bottom:0;">
+          <div><p style="font-weight:700; margin:0;">${x.name}</p><p class="sub">${x.category ?? 'Uncategorized'}${x.dueDay != null ? ` · due on the ${x.dueDay}${ordinal(x.dueDay)}` : ''}</p></div>
+          <p style="font-weight:700; margin:0;">${fmt(x.amount)}</p>
+        </div></button></div>`).join('')}
+  `;
+}
+
+function renderIncome() {
+  const income = state.income;
+  const monthlyTotal = income.reduce((s, i) => s + Number(i.amount) * FREQ_TO_MONTHLY[i.frequency], 0);
+  return `
+    <div class="row-between"><h1 class="page-title" style="margin:0;">Income</h1><button class="btn-primary btn-sm" onclick="openIncomeForm()">+ Add</button></div>
+    ${income.length > 0 ? `<div class="card"><p class="label-xs">Total income / month</p><p class="value-lg">${fmt(monthlyTotal)}</p></div>` : ''}
+    ${income.length === 0 ? `
+      <div class="empty"><p>No income sources yet. Add paychecks, side gigs, or other recurring income.</p><button class="btn-primary" onclick="openIncomeForm()">Add your first source</button></div>` :
+      income.map(i => `<div class="card"><button class="link" onclick="openIncomeForm('${i.id}')">
+        <div class="row-between" style="margin-bottom:0;">
+          <div><p style="font-weight:700; margin:0;">${i.name}</p><p class="sub">${i.frequency}</p></div>
+          <p style="font-weight:700; margin:0;">${fmt(i.amount)}</p>
+        </div></button></div>`).join('')}
+  `;
+}
+
+function renderGoals() {
+  const goals = state.goals;
+  return `
+    <div class="row-between"><h1 class="page-title" style="margin:0;">Savings Goals</h1><button class="btn-primary btn-sm" onclick="openGoalForm()">+ Add</button></div>
+    ${goals.length === 0 ? `
+      <div class="empty"><p>No savings goals yet. Add an emergency fund, vacation, or down payment goal.</p><button class="btn-primary" onclick="openGoalForm()">Add your first goal</button></div>` :
+      goals.map(g => {
+        const pct = g.target > 0 ? (Number(g.current) / Number(g.target)) * 100 : 0;
+        return `<div class="card">
+          <div class="row-between" style="margin-bottom:0;">
+            <button class="link" style="width:auto;" onclick="openGoalForm('${g.id}')">
+              <p style="font-weight:700; margin:0;">${g.name}</p>
+              ${g.targetDate ? `<p class="sub">by ${new Date(g.targetDate).toLocaleDateString()}</p>` : ''}
+            </button>
+            <button class="btn-secondary btn-sm" onclick="openAddFundsForm('${g.id}')">+ Add funds</button>
+          </div>
+          <div class="progress"><div style="width:${Math.min(100, pct)}%"></div></div>
+          <p class="sub">${fmt(g.current)} of ${fmt(g.target)} (${pct.toFixed(0)}%)</p>
+        </div>`;
+      }).join('')}
+  `;
+}
+
+function renderCheckin() {
+  if (checkinResults) {
+    return `
+      <h1 class="page-title">This week</h1>
+      ${checkinResults.map(r => `<div class="card rec-card ${r.severity}"><p class="title">${r.title}</p><p class="detail">${r.detail}</p></div>`).join('')}
+      <button class="btn-primary btn-block" onclick="checkinResults=null; setTab('dashboard')">Done</button>
+    `;
+  }
+  if (state.cards.length === 0) {
+    return `
+      <h1 class="page-title">Weekly Check-in</h1>
+      <div class="card" style="text-align:center; font-size:0.9rem; color:var(--slate-500);">
+        Add a credit card first, then come back each week to update balances and get recommendations.
+      </div>`;
+  }
+  if (!checkinValues) openCheckinTab();
+  return `
+    <h1 class="page-title">Weekly Check-in</h1>
+    <p style="font-size:0.9rem; color:var(--slate-500); margin-top:-0.5rem;">Update each card's current balance, then save to get this week's recommendations.</p>
+    ${state.cards.map(c => `
+      <div class="card">
+        <label class="field" style="margin-bottom:0;"><span>${c.name}</span>
+          <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
+        </label>
+      </div>`).join('')}
+    <button class="btn-primary btn-block" onclick="submitCheckin()">Save &amp; see recommendations</button>
+  `;
+}
+
+const TABS = [
+  { id: 'dashboard', label: 'Home', icon: '🏠' },
+  { id: 'cards', label: 'Cards', icon: '💳' },
+  { id: 'bills', label: 'Bills', icon: '🧾' },
+  { id: 'income', label: 'Income', icon: '💰' },
+  { id: 'goals', label: 'Goals', icon: '🎯' },
+  { id: 'checkin', label: 'Check-in', icon: '✅' },
+];
+
+const PAGE_RENDERERS = {
+  dashboard: renderDashboard, cards: renderCards, bills: renderBills,
+  income: renderIncome, goals: renderGoals, checkin: renderCheckin,
+};
+
+function render() {
+  const tab = state.tab || 'dashboard';
+  document.getElementById('app').innerHTML = `
+    <header class="topbar">
+      <span class="title">Our Budget</span>
+      <button class="btn-ghost btn-sm" onclick="if(confirm('Erase all saved data on this device?')){localStorage.removeItem('${STORAGE_KEY}'); location.reload();}">Reset data</button>
+    </header>
+    <main>${PAGE_RENDERERS[tab]()}</main>
+    <nav class="tabbar"><div class="tabs">
+      ${TABS.map(t => `<button class="tab ${tab === t.id ? 'active' : ''}" onclick="setTab('${t.id}')"><span class="icon">${t.icon}</span>${t.label}</button>`).join('')}
+    </div></nav>
+  `;
+}
+
+render();
+</script>
+</body>
+</html>
