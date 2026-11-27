@@ -220,6 +220,35 @@ function monthlyRollup() {
   });
 }
 
+function monthProgressStats() {
+  const today = new Date();
+  const dayOfMonth = today.getDate();
+  const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  const currentKey = monthKey(todayISO());
+
+  const sorted = state.snapshots.slice().sort((a, b) => a.date.localeCompare(b.date));
+  let baseline = null;
+  for (const s of sorted) {
+    if (monthKey(s.date) < currentKey) baseline = s;
+  }
+  if (!baseline) {
+    const thisMonth = sorted.filter(s => monthKey(s.date) === currentKey);
+    if (thisMonth.length) baseline = thisMonth[0];
+  }
+
+  const totalDebtNow = state.cards.reduce((s, c) => s + Number(c.balance), 0);
+  const totalLimitNow = state.cards.reduce((s, c) => s + Number(c.limit), 0);
+  const totalSavedNow = state.goals.reduce((s, g) => s + Number(g.current), 0);
+
+  return {
+    dayOfMonth, daysInMonth,
+    totalDebtNow, totalSavedNow,
+    utilization: totalLimitNow > 0 ? (totalDebtNow / totalLimitNow) * 100 : null,
+    debtChange: baseline ? totalDebtNow - baseline.totalDebt : null,
+    savedChange: baseline ? totalSavedNow - baseline.totalSaved : null,
+  };
+}
+
 function daysUntilDueDay(dueDay, today) {
   const start = startOfDay(today);
   let candidate = new Date(start.getFullYear(), start.getMonth(), dueDay);
@@ -782,8 +811,31 @@ function renderCheckin() {
       </div>`;
   }
   if (!checkinValues) openCheckinTab();
+  const mp = monthProgressStats();
   return `
     <h1 class="page-title">Weekly Check-in</h1>
+    <div class="grid-2" style="margin-bottom:1.25rem;">
+      <div class="card">
+        <p class="label-xs">This month</p>
+        <p class="value-md">Day ${mp.dayOfMonth} of ${mp.daysInMonth}</p>
+        <div class="progress"><div style="width:${((mp.dayOfMonth / mp.daysInMonth) * 100).toFixed(0)}%"></div></div>
+      </div>
+      <div class="card">
+        <p class="label-xs">Debt this month</p>
+        <p class="value-md" style="${mp.debtChange > 0 ? 'color:var(--red);' : mp.debtChange < 0 ? 'color:#1e7a37;' : ''}">${mp.debtChange == null ? '—' : (mp.debtChange > 0 ? '+' : '') + fmt(mp.debtChange)}</p>
+        <p class="sub">${fmt(mp.totalDebtNow)} total</p>
+      </div>
+      <div class="card">
+        <p class="label-xs">Utilization</p>
+        <p class="value-md">${mp.utilization == null ? '—' : mp.utilization.toFixed(0) + '%'}</p>
+        ${mp.utilization != null ? `<div class="progress ${mp.utilization > 70 ? 'red' : mp.utilization > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, mp.utilization)}%"></div></div>` : ''}
+      </div>
+      <div class="card">
+        <p class="label-xs">Saved this month</p>
+        <p class="value-md" style="${mp.savedChange > 0 ? 'color:#1e7a37;' : mp.savedChange < 0 ? 'color:var(--red);' : ''}">${mp.savedChange == null ? '—' : (mp.savedChange > 0 ? '+' : '') + fmt(mp.savedChange)}</p>
+        <p class="sub">${fmt(mp.totalSavedNow)} total</p>
+      </div>
+    </div>
     <p style="font-size:0.9rem; color:var(--slate-500); margin-top:-0.5rem;">Update each card's current balance, then save to get this week's recommendations.</p>
     ${state.cards.map(c => `
       <div class="card">
