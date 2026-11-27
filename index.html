@@ -80,12 +80,13 @@
   nav.tabbar button.tab .icon { font-size: 1.1rem; }
   label.field { display: block; margin-bottom: 1rem; }
   label.field span { display: block; font-size: 0.8rem; font-weight: 500; color: var(--slate-500); margin-bottom: 0.4rem; }
-  label.field input, label.field select {
+  label.field input, label.field select, label.field textarea {
     width: 100%; border: 1px solid var(--slate-200); border-radius: 0.85rem; padding: 0.7rem 0.85rem;
     font-size: 1rem; font-family: inherit; outline: none; background: #fff; color: var(--slate-900);
     transition: border-color 0.15s ease, box-shadow 0.15s ease;
   }
-  label.field input:focus, label.field select:focus { border-color: var(--teal); box-shadow: 0 0 0 4px rgba(0,113,227,0.12); }
+  label.field textarea { resize: vertical; min-height: 4.5rem; }
+  label.field input:focus, label.field select:focus, label.field textarea:focus { border-color: var(--teal); box-shadow: 0 0 0 4px rgba(0,113,227,0.12); }
   .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
   #overlay {
     position: fixed; inset: 0; background: rgba(0,0,0,0.3); display: none;
@@ -214,6 +215,7 @@ function monthlyRollup() {
       checkins: entries.length,
       debtChange: last.totalDebt - first.totalDebt,
       savedChange: last.totalSaved - first.totalSaved,
+      netWorthChange: snapshotNetWorth(last) - snapshotNetWorth(first),
       netCashFlow: last.netCashFlow,
       endDebt: last.totalDebt,
       endSaved: last.totalSaved,
@@ -255,6 +257,50 @@ function daysUntilDueDay(dueDay, today) {
   let candidate = new Date(start.getFullYear(), start.getMonth(), dueDay);
   if (candidate < start) candidate = new Date(start.getFullYear(), start.getMonth() + 1, dueDay);
   return Math.round((candidate - start) / 86400000);
+}
+
+/* ---------- payoff timeline, upcoming items, streak, net worth ---------- */
+function cardPayoffEstimate(card) {
+  const entries = state.history.filter(h => h.cardId === card.id).slice().sort((a, b) => a.date.localeCompare(b.date));
+  if (entries.length < 2 || Number(card.balance) <= 0) return null;
+  const first = entries[0], last = entries[entries.length - 1];
+  const weeksElapsed = (new Date(last.date) - new Date(first.date)) / (7 * 86400000);
+  if (weeksElapsed < 1) return null;
+  const weeklyRate = (Number(last.balance) - Number(first.balance)) / weeksElapsed;
+  if (weeklyRate >= -0.01) return null;
+  const weeksToZero = Number(card.balance) / (-weeklyRate);
+  const payoffDate = new Date(Date.now() + weeksToZero * 7 * 86400000);
+  return { weeksToZero, payoffDate };
+}
+
+function upcomingItems(daysAhead) {
+  const today = new Date();
+  return []
+    .concat(state.cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
+    .concat(state.expenses.filter(e => e.dueDay).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .filter(d => d.daysUntil <= daysAhead)
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+}
+
+function currentStreak() {
+  const dates = [...new Set(state.snapshots.map(s => s.date))].sort().reverse();
+  if (dates.length === 0) return 0;
+  let streak = 1;
+  for (let i = 0; i < dates.length - 1; i++) {
+    const gapDays = (new Date(dates[i]) - new Date(dates[i + 1])) / 86400000;
+    if (gapDays <= 9) streak++; else break;
+  }
+  return streak;
+}
+
+function snapshotNetWorth(s) {
+  return Number(s.totalSaved || 0) + Number(s.checkingBalance || 0) - Number(s.totalDebt || 0);
+}
+
+function netWorthNow() {
+  const totalDebt = state.cards.reduce((s, c) => s + Number(c.balance), 0);
+  const totalSaved = state.goals.reduce((s, g) => s + Number(g.current), 0);
+  return totalSaved + Number(state.checking.balance) - totalDebt;
 }
 
 /* ---------- recommendations engine ---------- */
@@ -650,6 +696,8 @@ function jumpToMonth(year, month) {
 }
 
 let checkinChecking = null;
+let checkinNote = '';
+let justCheckedInStreak = null;
 function openCheckinTab() {
   if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
   if (checkinChecking == null) checkinChecking = String(state.checking.balance);
@@ -657,6 +705,7 @@ function openCheckinTab() {
 }
 function updateCheckinValue(id, value) { checkinValues[id] = value; }
 function updateCheckinChecking(value) { checkinChecking = value; }
+function updateCheckinNote(value) { checkinNote = value; }
 function submitCheckin() {
   const updatedCards = state.cards.map(c => ({ ...c, balance: Number(checkinValues[c.id] ?? c.balance) || 0 }));
   updatedCards.forEach(c => {
@@ -674,10 +723,13 @@ function submitCheckin() {
   state.snapshots.push({
     id: uid(), date: todayISO(), totalDebt, totalLimit, monthlyIncome, monthlyExpenses,
     netCashFlow: monthlyIncome - monthlyExpenses, totalSaved, checkingBalance: state.checking.balance,
+    note: checkinNote.trim() || null,
   });
 
+  justCheckedInStreak = currentStreak();
   checkinValues = null;
   checkinChecking = null;
+  checkinNote = '';
   save();
 }
 
@@ -704,6 +756,10 @@ function renderDashboard() {
   const checkingAboveBuffer = Number(state.checking.balance) - Number(state.checking.minBuffer);
   const checkingBelowBuffer = checkingAboveBuffer < 0;
   const recs = (cards.length > 0 || checkingBelowBuffer) ? buildRecommendations() : [];
+  const streak = currentStreak();
+  const lastNote = state.snapshots.length ? state.snapshots.slice().sort((a, b) => b.date.localeCompare(a.date))[0].note : null;
+  const coming = upcomingItems(30);
+  const netWorth = netWorthNow();
 
   return `
     <h1 class="page-title">This month</h1>
@@ -712,8 +768,9 @@ function renderDashboard() {
         <button class="link" onclick="setTab('checkin')">
           <div class="row-between" style="margin-bottom:0;">
             <div>
-              <p style="font-weight:700; margin:0;">Weekly check-in</p>
+              <p style="font-weight:700; margin:0;">Weekly check-in${streak >= 2 ? ` · 🔥 ${streak} weeks` : ''}</p>
               <p class="sub" style="margin-top:2px;">${lastCheckin == null ? "You haven't checked in yet" : checkinDays === 0 ? 'Checked in today' : `Last checked in ${checkinDays} day${checkinDays === 1 ? '' : 's'} ago`}</p>
+              ${lastNote ? `<p class="sub" style="margin-top:4px; font-style:italic;">“${lastNote}”</p>` : ''}
             </div>
             <span style="font-weight:700; color:var(--teal-dark); font-size:0.85rem;">Update →</span>
           </div>
@@ -726,10 +783,22 @@ function renderDashboard() {
           ${recs.slice(0, 3).map(r => `<div class="rec-item"><span class="dot ${r.severity}"></span><p style="margin:0; font-size:0.9rem;">${r.title}</p></div>`).join('')}
         </div>
       </div>` : ''}
+    ${coming.length > 0 ? `
+      <div class="card">
+        <p class="label-xs">Coming up this month</p>
+        <div style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.5rem;">
+          ${coming.slice(0, 5).map(d => `<div class="row-between" style="margin-bottom:0;"><p style="margin:0; font-size:0.9rem;">${d.name}</p><p class="sub" style="margin:0;">${d.daysUntil <= 0 ? 'today' : d.daysUntil === 1 ? 'tomorrow' : `in ${d.daysUntil}d`} · ${fmt(d.amount)}</p></div>`).join('')}
+        </div>
+      </div>` : ''}
     <div class="card tone-teal">
       <p style="margin:0; font-size:0.85rem; opacity:0.8;">Net cash flow</p>
       <p style="margin:0.2rem 0 0; font-size:1.8rem; font-weight:800;">${netCashFlow >= 0 ? '+' : ''}${fmt(netCashFlow)}</p>
       <p style="margin:0.3rem 0 0; font-size:0.75rem; opacity:0.75;">${fmt(monthlyIncome)} income − ${fmt(monthlyExpenses)} fixed expenses</p>
+    </div>
+    <div class="card">
+      <p class="label-xs">Net worth</p>
+      <p class="value-md" style="${netWorth >= 0 ? 'color:#1e7a37;' : 'color:var(--red);'}">${netWorth >= 0 ? '+' : ''}${fmt(netWorth)}</p>
+      <p class="sub">savings + checking − credit card debt</p>
     </div>
     <div class="card ${checkingBelowBuffer ? 'tone-red' : ''}">
       <button class="link" onclick="openCheckingForm()">
@@ -780,6 +849,7 @@ function renderCards() {
       <div class="empty"><p>No credit cards yet. Add one to start tracking balances and utilization.</p><button class="btn-primary" onclick="openCardForm()">Add your first card</button></div>` :
       cards.map(c => {
         const util = c.limit > 0 ? (Number(c.balance) / Number(c.limit)) * 100 : 0;
+        const payoff = cardPayoffEstimate(c);
         return `<div class="card"><button class="link" onclick="openCardForm('${c.id}')">
           <div class="row-between" style="margin-bottom:0;">
             <div class="card-row-head">${cardLogoHtml(c.name)}<p style="font-weight:700; margin:0;">${c.name}</p></div>
@@ -787,6 +857,7 @@ function renderCards() {
           </div>
           ${c.limit > 0 ? `<div class="progress ${util > 70 ? 'red' : util > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, util)}%"></div></div>
           <p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)} limit${c.apr != null ? ` · ${c.apr}% APR` : ''}${c.dueDay != null ? ` · due on the ${c.dueDay}${ordinal(c.dueDay)}` : ''}</p>` : ''}
+          ${payoff ? `<p class="sub" style="color:#1e7a37; margin-top:0.3rem;">On pace to pay off by ${payoff.payoffDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</p>` : Number(c.balance) > 0 ? `<p class="sub" style="margin-top:0.3rem;">Do a couple weekly check-ins to see a payoff estimate</p>` : ''}
         </button></div>`;
       }).join('')}
   `;
@@ -852,6 +923,7 @@ function renderCheckin() {
   if (checkinResults) {
     return `
       <h1 class="page-title">This week</h1>
+      ${justCheckedInStreak >= 2 ? `<div class="card" style="text-align:center;"><p style="margin:0; font-weight:700;">🔥 ${justCheckedInStreak}-week streak</p></div>` : ''}
       ${checkinResults.map(r => `<div class="card rec-card ${r.severity}"><p class="title">${r.title}</p><p class="detail">${r.detail}</p></div>`).join('')}
       <button class="btn-primary btn-block" onclick="checkinResults=null; setTab('dashboard')">Done</button>
     `;
@@ -903,6 +975,11 @@ function renderCheckin() {
           <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
         </label>
       </div>`).join('')}
+    <div class="card">
+      <label class="field" style="margin-bottom:0;"><span>Notes from this meeting (optional)</span>
+        <textarea placeholder="e.g. cut Netflix, daycare rate going up in Jan…" oninput="updateCheckinNote(this.value)">${checkinNote}</textarea>
+      </label>
+    </div>
     <button class="btn-primary btn-block" onclick="submitCheckin()">Save &amp; see recommendations</button>
   `;
 }
@@ -950,6 +1027,8 @@ function renderHistory() {
           <div><p class="sub" style="margin:0;">Net cash flow</p><p class="value-md">${selected.netCashFlow >= 0 ? '+' : ''}${fmt(selected.netCashFlow)}</p></div>
           <div><p class="sub" style="margin:0;">Utilization</p><p class="value-md">${selected.totalLimit > 0 ? ((selected.totalDebt / selected.totalLimit) * 100).toFixed(0) + '%' : '—'}</p></div>
         </div>
+        <div style="margin-top:0.6rem;"><p class="sub" style="margin:0;">Net worth</p><p class="value-md">${fmt(snapshotNetWorth(selected))}</p></div>
+        ${selected.note ? `<p class="sub" style="margin-top:0.75rem; font-style:italic;">“${selected.note}”</p>` : ''}
       </div>` : ''}
     <p class="label-xs" style="margin:1.25rem 0 0.5rem;">Month in review</p>
     ${rollup.length === 0 ? `
@@ -964,6 +1043,7 @@ function renderHistory() {
             <div><p class="sub" style="margin:0;">Debt change</p><p class="value-md" style="font-size:1rem;${m.debtChange > 0 ? `color:var(--red);` : m.debtChange < 0 ? `color:#1e7a37;` : ''}">${m.debtChange > 0 ? '+' : ''}${fmt(m.debtChange)}</p></div>
             <div><p class="sub" style="margin:0;">Saved change</p><p class="value-md" style="font-size:1rem;${m.savedChange > 0 ? `color:#1e7a37;` : m.savedChange < 0 ? `color:var(--red);` : ''}">${m.savedChange > 0 ? '+' : ''}${fmt(m.savedChange)}</p></div>
           </div>
+          <div style="margin-top:0.6rem;"><p class="sub" style="margin:0;">Net worth change</p><p class="value-md" style="font-size:1rem;${m.netWorthChange > 0 ? `color:#1e7a37;` : m.netWorthChange < 0 ? `color:var(--red);` : ''}">${m.netWorthChange > 0 ? '+' : ''}${fmt(m.netWorthChange)}</p></div>
         </button></div>`).join('')}
   `;
 }
