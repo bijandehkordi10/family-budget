@@ -126,6 +126,16 @@
   }
   .cal-cell.has-data { background: var(--slate-900); color: #fff; font-weight: 600; cursor: pointer; }
   .cal-cell.has-data.selected { background: var(--teal); }
+  .card-row-head { display: flex; align-items: center; gap: 0.6rem; }
+  .card-logo {
+    flex-shrink: 0; min-width: 42px; height: 27px; border-radius: 6px; display: flex; align-items: center;
+    justify-content: center; font-size: 8.5px; font-weight: 800; letter-spacing: 0.01em; text-align: center;
+    line-height: 1.1; padding: 2px 6px; white-space: nowrap;
+  }
+  .mc-logo { flex-shrink: 0; width: 42px; height: 27px; border-radius: 6px; background: #f5f5f7; position: relative; }
+  .mc-logo .mc-circle { width: 15px; height: 15px; border-radius: 50%; position: absolute; top: 6px; }
+  .mc-logo .mc-red { background: #eb001b; left: 8px; }
+  .mc-logo .mc-orange { background: #f79e1b; left: 15px; mix-blend-mode: multiply; }
 </style>
 </head>
 <body>
@@ -318,6 +328,52 @@ function buildRecommendations(cardsOverride) {
 
   const rank = { high: 0, medium: 1, low: 2, good: 3 };
   return recs.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+/* ---------- card brand badges ---------- */
+const CARD_BRANDS = [
+  { key: 'american express', label: 'AMEX', bg: '#016fd0', color: '#fff' },
+  { key: 'amex', label: 'AMEX', bg: '#016fd0', color: '#fff' },
+  { key: 'chase', label: 'CHASE', bg: '#117aca', color: '#fff' },
+  { key: 'discover', label: 'DISCOVER', bg: '#ff6000', color: '#fff' },
+  { key: 'capital one', label: 'CAPITAL ONE', bg: '#004977', color: '#fff' },
+  { key: 'citi', label: 'citi', bg: '#003b70', color: '#fff' },
+  { key: 'wells fargo', label: 'WELLS FARGO', bg: '#d71e2b', color: '#fff' },
+  { key: 'bank of america', label: 'BofA', bg: '#e21836', color: '#fff' },
+  { key: 'boa', label: 'BofA', bg: '#e21836', color: '#fff' },
+  { key: 'us bank', label: 'U.S. BANK', bg: '#0a3161', color: '#fff' },
+  { key: 'barclay', label: 'BARCLAYS', bg: '#00aeef', color: '#fff' },
+  { key: 'synchrony', label: 'SYNCHRONY', bg: '#4d4dff', color: '#fff' },
+  { key: 'apple', label: '', bg: '#000', color: '#fff' },
+  { key: 'paypal', label: 'PayPal', bg: '#003087', color: '#fff' },
+  { key: 'mastercard', label: '', special: 'mastercard' },
+  { key: 'master card', label: '', special: 'mastercard' },
+  { key: 'visa', label: 'VISA', bg: '#1a1f71', color: '#fff', italic: true },
+];
+
+function hashStr(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(h);
+}
+
+function cardBrand(name) {
+  const n = (name || '').toLowerCase();
+  return CARD_BRANDS.find(b => n.includes(b.key)) || null;
+}
+
+function cardLogoHtml(name) {
+  const brand = cardBrand(name);
+  if (brand && brand.special === 'mastercard') {
+    return `<span class="mc-logo" aria-hidden="true"><span class="mc-circle mc-red"></span><span class="mc-circle mc-orange"></span></span>`;
+  }
+  if (brand) {
+    return `<span class="card-logo" style="background:${brand.bg}; color:${brand.color};${brand.italic ? ' font-style:italic;' : ''}">${brand.label}</span>`;
+  }
+  const palette = ['#6e6e73', '#8e8e93', '#48484a', '#3a3a3c', '#5856d6', '#af52de'];
+  const bg = palette[hashStr(name || '') % palette.length];
+  const letter = (name || '?').trim().charAt(0).toUpperCase() || '?';
+  return `<span class="card-logo" style="background:${bg}; color:#fff; font-size:13px;">${letter}</span>`;
 }
 
 /* ---------- sheet (modal) ---------- */
@@ -643,7 +699,10 @@ function renderCards() {
       cards.map(c => {
         const util = c.limit > 0 ? (Number(c.balance) / Number(c.limit)) * 100 : 0;
         return `<div class="card"><button class="link" onclick="openCardForm('${c.id}')">
-          <div class="row-between" style="margin-bottom:0;"><p style="font-weight:700; margin:0;">${c.name}</p><p style="font-weight:700; margin:0;">${fmt(c.balance)}</p></div>
+          <div class="row-between" style="margin-bottom:0;">
+            <div class="card-row-head">${cardLogoHtml(c.name)}<p style="font-weight:700; margin:0;">${c.name}</p></div>
+            <p style="font-weight:700; margin:0;">${fmt(c.balance)}</p>
+          </div>
           ${c.limit > 0 ? `<div class="progress ${util > 70 ? 'red' : util > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, util)}%"></div></div>
           <p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)} limit${c.apr != null ? ` · ${c.apr}% APR` : ''}${c.dueDay != null ? ` · due on the ${c.dueDay}${ordinal(c.dueDay)}` : ''}</p>` : ''}
         </button></div>`;
@@ -728,7 +787,8 @@ function renderCheckin() {
     <p style="font-size:0.9rem; color:var(--slate-500); margin-top:-0.5rem;">Update each card's current balance, then save to get this week's recommendations.</p>
     ${state.cards.map(c => `
       <div class="card">
-        <label class="field" style="margin-bottom:0;"><span>${c.name}</span>
+        <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p></div>
+        <label class="field" style="margin-bottom:0;"><span>Current balance</span>
           <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
         </label>
       </div>`).join('')}
