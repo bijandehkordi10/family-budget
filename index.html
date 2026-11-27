@@ -73,8 +73,8 @@
   nav.tabbar .tabs { display: flex; justify-content: space-around; padding: 0.4rem 0; }
   nav.tabbar button.tab {
     all: unset; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
-    font-size: 10.5px; font-weight: 500; color: var(--slate-400); padding: 0.3rem 0.2rem; border-radius: 0.75rem;
-    letter-spacing: 0;
+    font-size: 9.5px; font-weight: 500; color: var(--slate-400); padding: 0.3rem 0.1rem; border-radius: 0.75rem;
+    letter-spacing: 0; flex: 1; min-width: 0;
   }
   nav.tabbar button.tab.active { color: var(--slate-900); }
   nav.tabbar button.tab .icon { font-size: 1.1rem; }
@@ -117,6 +117,15 @@
   .rec-card p { margin: 0; }
   .rec-card p.title { font-weight: 600; letter-spacing: -0.01em; }
   .rec-card p.detail { font-size: 0.85rem; opacity: 0.85; margin-top: 0.25rem; font-weight: 400; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 0.2rem; }
+  .cal-grid.cal-weekdays { margin-bottom: 0.3rem; }
+  .cal-grid.cal-weekdays span { text-align: center; font-size: 0.7rem; font-weight: 600; color: var(--slate-400); }
+  .cal-cell {
+    all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center;
+    aspect-ratio: 1; font-size: 0.8rem; color: var(--slate-700); border-radius: 999px; cursor: default;
+  }
+  .cal-cell.has-data { background: var(--slate-900); color: #fff; font-weight: 600; cursor: pointer; }
+  .cal-cell.has-data.selected { background: var(--teal); }
 </style>
 </head>
 <body>
@@ -134,10 +143,11 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch (e) {}
-  return { cards: [], expenses: [], income: [], goals: [], history: [], tab: 'dashboard' };
+  return { cards: [], expenses: [], income: [], goals: [], history: [], snapshots: [], tab: 'dashboard' };
 }
 
 let state = loadState();
+if (!state.snapshots) state.snapshots = [];
 
 function save() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -169,6 +179,36 @@ function daysAgo(dateStr) {
 }
 
 function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+
+function pad2(n) { return String(n).padStart(2, '0'); }
+
+function monthKey(dateStr) { return dateStr.slice(0, 7); }
+
+function monthName(year, month) {
+  return new Date(year, month, 1).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+
+function monthlyRollup() {
+  const byMonth = {};
+  for (const s of state.snapshots) {
+    (byMonth[monthKey(s.date)] = byMonth[monthKey(s.date)] || []).push(s);
+  }
+  return Object.keys(byMonth).sort().reverse().map(key => {
+    const entries = byMonth[key].slice().sort((a, b) => a.date.localeCompare(b.date));
+    const first = entries[0], last = entries[entries.length - 1];
+    const [year, month] = key.split('-').map(Number);
+    return {
+      key, year, month: month - 1,
+      label: monthName(year, month - 1),
+      checkins: entries.length,
+      debtChange: last.totalDebt - first.totalDebt,
+      savedChange: last.totalSaved - first.totalSaved,
+      netCashFlow: last.netCashFlow,
+      endDebt: last.totalDebt,
+      endSaved: last.totalSaved,
+    };
+  });
+}
 
 function daysUntilDueDay(dueDay, today) {
   const start = startOfDay(today);
@@ -467,6 +507,28 @@ function submitAddFunds(e, id) {
 let checkinValues = null;
 let checkinResults = null;
 
+/* ---------- history / calendar ---------- */
+const today_ = new Date();
+let calendarCursor = { year: today_.getFullYear(), month: today_.getMonth() };
+let selectedSnapshotDate = null;
+
+function calendarNav(delta) {
+  calendarCursor.month += delta;
+  if (calendarCursor.month < 0) { calendarCursor.month = 11; calendarCursor.year--; }
+  else if (calendarCursor.month > 11) { calendarCursor.month = 0; calendarCursor.year++; }
+  selectedSnapshotDate = null;
+  render();
+}
+function selectSnapshotDate(dateStr) {
+  selectedSnapshotDate = selectedSnapshotDate === dateStr ? null : dateStr;
+  render();
+}
+function jumpToMonth(year, month) {
+  calendarCursor = { year, month };
+  selectedSnapshotDate = null;
+  render();
+}
+
 function openCheckinTab() {
   if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
   checkinResults = null;
@@ -479,6 +541,17 @@ function submitCheckin() {
     state.history.push({ id: uid(), cardId: c.id, balance: c.balance, date: todayISO() });
   });
   checkinResults = buildRecommendations(updatedCards);
+
+  const totalDebt = updatedCards.reduce((s, c) => s + Number(c.balance), 0);
+  const totalLimit = updatedCards.reduce((s, c) => s + Number(c.limit), 0);
+  const monthlyIncome = state.income.reduce((s, i) => s + Number(i.amount) * FREQ_TO_MONTHLY[i.frequency], 0);
+  const monthlyExpenses = state.expenses.reduce((s, e) => s + Number(e.amount), 0);
+  const totalSaved = state.goals.reduce((s, g) => s + Number(g.current), 0);
+  state.snapshots.push({
+    id: uid(), date: todayISO(), totalDebt, totalLimit, monthlyIncome, monthlyExpenses,
+    netCashFlow: monthlyIncome - monthlyExpenses, totalSaved,
+  });
+
   checkinValues = null;
   save();
 }
@@ -663,6 +736,67 @@ function renderCheckin() {
   `;
 }
 
+function renderHistory() {
+  const { year, month } = calendarCursor;
+  const snapshotByDate = {};
+  for (const s of state.snapshots) snapshotByDate[s.date] = s;
+
+  const firstDay = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstDay; i++) cells.push(null);
+  for (let d = 1; d <= daysInMonth; d++) cells.push(d);
+
+  const weekdayLabels = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const selected = selectedSnapshotDate ? snapshotByDate[selectedSnapshotDate] : null;
+  const rollup = monthlyRollup();
+
+  return `
+    <h1 class="page-title">History</h1>
+    <div class="card">
+      <div class="row-between" style="margin-bottom:0.75rem;">
+        <button class="btn-ghost btn-sm" onclick="calendarNav(-1)">‹</button>
+        <p style="font-weight:600; margin:0;">${monthName(year, month)}</p>
+        <button class="btn-ghost btn-sm" onclick="calendarNav(1)">›</button>
+      </div>
+      <div class="cal-grid cal-weekdays">${weekdayLabels.map(w => `<span>${w}</span>`).join('')}</div>
+      <div class="cal-grid">
+        ${cells.map(d => {
+          if (d == null) return `<span class="cal-cell"></span>`;
+          const dateStr = `${year}-${pad2(month + 1)}-${pad2(d)}`;
+          const has = !!snapshotByDate[dateStr];
+          const isSelected = selectedSnapshotDate === dateStr;
+          return `<button class="cal-cell ${has ? 'has-data' : ''} ${isSelected ? 'selected' : ''}" ${has ? `onclick="selectSnapshotDate('${dateStr}')"` : 'disabled'}>${d}</button>`;
+        }).join('')}
+      </div>
+    </div>
+    ${selected ? `
+      <div class="card">
+        <p class="label-xs">${new Date(selected.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+        <div class="grid-2" style="margin-top:0.6rem;">
+          <div><p class="sub" style="margin:0;">Debt</p><p class="value-md">${fmt(selected.totalDebt)}</p></div>
+          <div><p class="sub" style="margin:0;">Saved</p><p class="value-md">${fmt(selected.totalSaved)}</p></div>
+          <div><p class="sub" style="margin:0;">Net cash flow</p><p class="value-md">${selected.netCashFlow >= 0 ? '+' : ''}${fmt(selected.netCashFlow)}</p></div>
+          <div><p class="sub" style="margin:0;">Utilization</p><p class="value-md">${selected.totalLimit > 0 ? ((selected.totalDebt / selected.totalLimit) * 100).toFixed(0) + '%' : '—'}</p></div>
+        </div>
+      </div>` : ''}
+    <p class="label-xs" style="margin:1.25rem 0 0.5rem;">Month in review</p>
+    ${rollup.length === 0 ? `
+      <div class="empty"><p>No months logged yet. Do a weekly check-in to start tracking how each month goes.</p></div>` :
+      rollup.map(m => `
+        <div class="card"><button class="link" onclick="jumpToMonth(${m.year}, ${m.month})">
+          <div class="row-between" style="margin-bottom:0;">
+            <p style="font-weight:600; margin:0;">${m.label}</p>
+            <p class="sub" style="margin:0;">${m.checkins} check-in${m.checkins === 1 ? '' : 's'}</p>
+          </div>
+          <div class="grid-2" style="margin-top:0.6rem;">
+            <div><p class="sub" style="margin:0;">Debt change</p><p class="value-md" style="font-size:1rem;${m.debtChange > 0 ? `color:var(--red);` : m.debtChange < 0 ? `color:#1e7a37;` : ''}">${m.debtChange > 0 ? '+' : ''}${fmt(m.debtChange)}</p></div>
+            <div><p class="sub" style="margin:0;">Saved change</p><p class="value-md" style="font-size:1rem;${m.savedChange > 0 ? `color:#1e7a37;` : m.savedChange < 0 ? `color:var(--red);` : ''}">${m.savedChange > 0 ? '+' : ''}${fmt(m.savedChange)}</p></div>
+          </div>
+        </button></div>`).join('')}
+  `;
+}
+
 const TABS = [
   { id: 'dashboard', label: 'Home', icon: '🏠' },
   { id: 'cards', label: 'Cards', icon: '💳' },
@@ -670,11 +804,12 @@ const TABS = [
   { id: 'income', label: 'Income', icon: '💰' },
   { id: 'goals', label: 'Goals', icon: '🎯' },
   { id: 'checkin', label: 'Check-in', icon: '✅' },
+  { id: 'history', label: 'History', icon: '📅' },
 ];
 
 const PAGE_RENDERERS = {
   dashboard: renderDashboard, cards: renderCards, bills: renderBills,
-  income: renderIncome, goals: renderGoals, checkin: renderCheckin,
+  income: renderIncome, goals: renderGoals, checkin: renderCheckin, history: renderHistory,
 };
 
 function render() {
