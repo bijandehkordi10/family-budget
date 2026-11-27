@@ -153,11 +153,12 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch (e) {}
-  return { cards: [], expenses: [], income: [], goals: [], history: [], snapshots: [], tab: 'dashboard' };
+  return { cards: [], expenses: [], income: [], goals: [], history: [], snapshots: [], checking: { balance: 0, minBuffer: 2000 }, tab: 'dashboard' };
 }
 
 let state = loadState();
 if (!state.snapshots) state.snapshots = [];
+if (!state.checking) state.checking = { balance: 0, minBuffer: 2000 };
 
 function save() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -274,11 +275,12 @@ function lastCheckinDate() {
   return state.history.reduce((latest, h) => (!latest || h.date > latest ? h.date : latest), null);
 }
 
-function buildRecommendations(cardsOverride) {
+function buildRecommendations(cardsOverride, checkingOverride) {
   const cards = cardsOverride || state.cards;
   const expenses = state.expenses;
   const income = state.income;
   const goals = state.goals;
+  const checking = checkingOverride || state.checking;
   const prior = priorBalances();
   const today = new Date();
   const recs = [];
@@ -287,10 +289,16 @@ function buildRecommendations(cardsOverride) {
   const monthlyExpenses = expenses.reduce((s, e) => s + Number(e.amount), 0);
   const netMonthly = monthlyIncome - monthlyExpenses;
   const netWeekly = netMonthly / (52 / 12);
+  const availableAboveBuffer = checking ? Number(checking.balance) - Number(checking.minBuffer) : null;
 
   if (netMonthly < 0) {
     recs.push({ id: 'overspend', severity: 'high', title: `You're short ${fmt(-netMonthly)} this month`,
       detail: 'Fixed bills exceed income before any debt payments or savings. Worth trimming a bill or finding extra income before paying down cards.' });
+  }
+
+  if (checking && availableAboveBuffer < 0) {
+    recs.push({ id: 'checking-buffer', severity: 'high', title: `Checking is ${fmt(-availableAboveBuffer)} below your ${fmt(checking.minBuffer)} minimum`,
+      detail: 'That buffer exists so recurring autodrafts (like daycare) don\'t bounce — top it up before anything else this week.' });
   }
 
   const dueSoon = []
@@ -320,9 +328,16 @@ function buildRecommendations(cardsOverride) {
     .sort((a, b) => Number(b.apr) - Number(a.apr))[0];
 
   if (payoffTarget && netWeekly > 0) {
-    const suggested = netWeekly * 0.7;
-    recs.push({ id: 'avalanche-' + payoffTarget.id, severity: 'medium', title: `Put extra cash toward ${payoffTarget.name}`,
-      detail: `It carries your highest APR (${payoffTarget.apr}%) — paying it down first saves the most interest. You have roughly ${fmt(netWeekly)} in discretionary cash this week; consider ${fmt(suggested)} extra toward this card.` });
+    let suggested = netWeekly * 0.7;
+    let bufferNote = '';
+    if (availableAboveBuffer != null && suggested > Math.max(0, availableAboveBuffer)) {
+      suggested = Math.max(0, availableAboveBuffer);
+      bufferNote = ` (capped to keep your ${fmt(checking.minBuffer)} checking buffer intact)`;
+    }
+    if (suggested > 0) {
+      recs.push({ id: 'avalanche-' + payoffTarget.id, severity: 'medium', title: `Put extra cash toward ${payoffTarget.name}`,
+        detail: `It carries your highest APR (${payoffTarget.apr}%) — paying it down first saves the most interest. You have roughly ${fmt(netWeekly)} in discretionary cash this week; consider ${fmt(suggested)} extra toward this card${bufferNote}.` });
+    }
   }
 
   goals.forEach(g => {
@@ -588,6 +603,26 @@ function submitAddFunds(e, id) {
   return false;
 }
 
+/* ---------- checking account ---------- */
+function openCheckingForm() {
+  const c = state.checking;
+  openSheet('Checking account', `
+    <form onsubmit="return submitChecking(event)">
+      <label class="field"><span>Current balance</span><input name="balance" type="number" step="0.01" required value="${c.balance}" /></label>
+      <label class="field"><span>Minimum to always keep</span><input name="minBuffer" type="number" step="0.01" required value="${c.minBuffer}" /></label>
+      <p class="sub" style="margin-top:-0.5rem; margin-bottom:1rem;">e.g. a recurring autodraft like daycare that can't bounce.</p>
+      <button type="submit" class="btn-primary btn-block">Save</button>
+    </form>`);
+}
+function submitChecking(e) {
+  e.preventDefault();
+  const f = e.target;
+  state.checking = { balance: Number(f.balance.value) || 0, minBuffer: Number(f.minBuffer.value) || 0 };
+  closeSheet();
+  save();
+  return false;
+}
+
 /* ---------- weekly check-in ---------- */
 let checkinValues = null;
 let checkinResults = null;
@@ -614,18 +649,22 @@ function jumpToMonth(year, month) {
   render();
 }
 
+let checkinChecking = null;
 function openCheckinTab() {
   if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
+  if (checkinChecking == null) checkinChecking = String(state.checking.balance);
   checkinResults = null;
 }
 function updateCheckinValue(id, value) { checkinValues[id] = value; }
+function updateCheckinChecking(value) { checkinChecking = value; }
 function submitCheckin() {
   const updatedCards = state.cards.map(c => ({ ...c, balance: Number(checkinValues[c.id] ?? c.balance) || 0 }));
   updatedCards.forEach(c => {
     Object.assign(state.cards.find(x => x.id === c.id), { balance: c.balance });
     state.history.push({ id: uid(), cardId: c.id, balance: c.balance, date: todayISO() });
   });
-  checkinResults = buildRecommendations(updatedCards);
+  state.checking.balance = Number(checkinChecking) || 0;
+  checkinResults = buildRecommendations(updatedCards, state.checking);
 
   const totalDebt = updatedCards.reduce((s, c) => s + Number(c.balance), 0);
   const totalLimit = updatedCards.reduce((s, c) => s + Number(c.limit), 0);
@@ -634,10 +673,11 @@ function submitCheckin() {
   const totalSaved = state.goals.reduce((s, g) => s + Number(g.current), 0);
   state.snapshots.push({
     id: uid(), date: todayISO(), totalDebt, totalLimit, monthlyIncome, monthlyExpenses,
-    netCashFlow: monthlyIncome - monthlyExpenses, totalSaved,
+    netCashFlow: monthlyIncome - monthlyExpenses, totalSaved, checkingBalance: state.checking.balance,
   });
 
   checkinValues = null;
+  checkinChecking = null;
   save();
 }
 
@@ -661,7 +701,9 @@ function renderDashboard() {
   const lastCheckin = lastCheckinDate();
   const checkinDays = lastCheckin ? daysAgo(lastCheckin) : null;
   const overdue = checkinDays == null || checkinDays >= 7;
-  const recs = cards.length > 0 ? buildRecommendations() : [];
+  const checkingAboveBuffer = Number(state.checking.balance) - Number(state.checking.minBuffer);
+  const checkingBelowBuffer = checkingAboveBuffer < 0;
+  const recs = (cards.length > 0 || checkingBelowBuffer) ? buildRecommendations() : [];
 
   return `
     <h1 class="page-title">This month</h1>
@@ -688,6 +730,17 @@ function renderDashboard() {
       <p style="margin:0; font-size:0.85rem; opacity:0.8;">Net cash flow</p>
       <p style="margin:0.2rem 0 0; font-size:1.8rem; font-weight:800;">${netCashFlow >= 0 ? '+' : ''}${fmt(netCashFlow)}</p>
       <p style="margin:0.3rem 0 0; font-size:0.75rem; opacity:0.75;">${fmt(monthlyIncome)} income − ${fmt(monthlyExpenses)} fixed expenses</p>
+    </div>
+    <div class="card ${checkingBelowBuffer ? 'tone-red' : ''}">
+      <button class="link" onclick="openCheckingForm()">
+        <div class="row-between" style="margin-bottom:0;">
+          <div>
+            <p class="label-xs">Checking account</p>
+            <p class="value-md">${fmt(state.checking.balance)}</p>
+          </div>
+          <p class="sub" style="margin:0; text-align:right; ${checkingBelowBuffer ? 'color:var(--red); font-weight:600;' : ''}">${checkingBelowBuffer ? `${fmt(-checkingAboveBuffer)} below` : `${fmt(checkingAboveBuffer)} above`} ${fmt(state.checking.minBuffer)} min</p>
+        </div>
+      </button>
     </div>
     <div class="grid-2">
       <div class="card"><button class="link" onclick="setTab('cards')">
@@ -837,6 +890,12 @@ function renderCheckin() {
       </div>
     </div>
     <p style="font-size:0.9rem; color:var(--slate-500); margin-top:-0.5rem;">Update each card's current balance, then save to get this week's recommendations.</p>
+    <div class="card">
+      <label class="field" style="margin-bottom:0;"><span>Checking account balance</span>
+        <input type="number" step="0.01" value="${checkinChecking}" oninput="updateCheckinChecking(this.value)" />
+      </label>
+      <p class="sub" style="margin-top:0.5rem;">Keep at least ${fmt(state.checking.minBuffer)} here for daycare and other autodrafts.</p>
+    </div>
     ${state.cards.map(c => `
       <div class="card">
         <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p></div>
