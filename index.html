@@ -240,13 +240,12 @@ function monthProgressStats() {
   }
 
   const totalDebtNow = state.cards.reduce((s, c) => s + Number(c.balance), 0);
-  const totalLimitNow = state.cards.reduce((s, c) => s + Number(c.limit), 0);
   const totalSavedNow = state.goals.reduce((s, g) => s + Number(g.current), 0);
 
   return {
     dayOfMonth, daysInMonth,
     totalDebtNow, totalSavedNow,
-    utilization: totalLimitNow > 0 ? (totalDebtNow / totalLimitNow) * 100 : null,
+    nextDue: nextCardDue(),
     debtChange: baseline ? totalDebtNow - baseline.totalDebt : null,
     savedChange: baseline ? totalSavedNow - baseline.totalSaved : null,
   };
@@ -259,18 +258,26 @@ function daysUntilDueDay(dueDay, today) {
   return Math.round((candidate - start) / 86400000);
 }
 
-/* ---------- payoff timeline, upcoming items, streak, net worth ---------- */
-function cardPayoffEstimate(card) {
-  const entries = state.history.filter(h => h.cardId === card.id).slice().sort((a, b) => a.date.localeCompare(b.date));
-  if (entries.length < 2 || Number(card.balance) <= 0) return null;
-  const first = entries[0], last = entries[entries.length - 1];
-  const weeksElapsed = (new Date(last.date) - new Date(first.date)) / (7 * 86400000);
-  if (weeksElapsed < 1) return null;
-  const weeklyRate = (Number(last.balance) - Number(first.balance)) / weeksElapsed;
-  if (weeklyRate >= -0.01) return null;
-  const weeksToZero = Number(card.balance) / (-weeklyRate);
-  const payoffDate = new Date(Date.now() + weeksToZero * 7 * 86400000);
-  return { weeksToZero, payoffDate };
+/* ---------- spend pace, upcoming items, streak, net worth ---------- */
+function cardMonthlySpendBaseline(card) {
+  const entries = state.history.filter(h => h.cardId === card.id);
+  const byMonth = {};
+  for (const e of entries) (byMonth[monthKey(e.date)] = byMonth[monthKey(e.date)] || []).push(e);
+  const currentKey = monthKey(todayISO());
+  const pastMonths = Object.keys(byMonth).filter(k => k !== currentKey).sort().reverse().slice(0, 3);
+  if (pastMonths.length === 0) return null;
+  const peaks = pastMonths.map(k => Math.max(...byMonth[k].map(e => Number(e.balance))));
+  return peaks.reduce((a, b) => a + b, 0) / peaks.length;
+}
+
+function cardSpendPace(card) {
+  const baseline = cardMonthlySpendBaseline(card);
+  if (baseline == null || baseline <= 0) return null;
+  const today = new Date();
+  const fractionElapsed = today.getDate() / new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  if (fractionElapsed < 0.15) return null;
+  const projected = Number(card.balance) / fractionElapsed;
+  return { baseline, projected, pctOver: Math.round((projected / baseline - 1) * 100) };
 }
 
 function upcomingItems(daysAhead) {
@@ -280,6 +287,13 @@ function upcomingItems(daysAhead) {
     .concat(state.expenses.filter(e => e.dueDay).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
     .filter(d => d.daysUntil <= daysAhead)
     .sort((a, b) => a.daysUntil - b.daysUntil);
+}
+
+function nextCardDue() {
+  const items = state.cards.filter(c => c.dueDay && Number(c.balance) > 0)
+    .map(c => ({ name: c.name, daysUntil: daysUntilDueDay(Number(c.dueDay), new Date()) }))
+    .sort((a, b) => a.daysUntil - b.daysUntil);
+  return items[0] || null;
 }
 
 function currentStreak() {
@@ -348,43 +362,27 @@ function buildRecommendations(cardsOverride, checkingOverride) {
   }
 
   const dueSoon = []
-    .concat(cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
-    .concat(expenses.filter(e => e.dueDay).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .concat(cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ kind: 'card', name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
+    .concat(expenses.filter(e => e.dueDay).map(e => ({ kind: 'expense', name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
     .filter(d => d.daysUntil <= 7)
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
   dueSoon.forEach(d => {
     const when = d.daysUntil <= 0 ? 'today' : d.daysUntil === 1 ? 'tomorrow' : `in ${d.daysUntil} days`;
-    recs.push({ id: 'due-' + d.name, severity: d.daysUntil <= 2 ? 'high' : 'medium', title: `${d.name} due ${when}`, detail: `${fmt(d.amount)} due` });
+    if (d.kind === 'card') {
+      recs.push({ id: 'due-' + d.name, severity: d.daysUntil <= 2 ? 'high' : 'medium', title: `Pay ${d.name} in full ${when}`,
+        detail: `${fmt(d.amount)} statement balance — pay it all to avoid interest.` });
+    } else {
+      recs.push({ id: 'due-' + d.name, severity: d.daysUntil <= 2 ? 'high' : 'medium', title: `${d.name} due ${when}`, detail: `${fmt(d.amount)} due` });
+    }
   });
 
-  const overUtilized = cards
-    .filter(c => Number(c.limit) > 0 && Number(c.balance) / Number(c.limit) > 0.7)
-    .sort((a, b) => (Number(b.balance) / Number(b.limit)) - (Number(a.balance) / Number(a.limit)));
-
-  overUtilized.forEach(c => {
-    const util = (Number(c.balance) / Number(c.limit)) * 100;
-    const target = Number(c.limit) * 0.3;
-    const toCut = Math.max(0, Number(c.balance) - target);
-    recs.push({ id: 'util-' + c.id, severity: 'high', title: `${c.name} is at ${util.toFixed(0)}% utilization`,
-      detail: `Paying it down by ${fmt(toCut)} would bring it under the 30% mark that credit scores favor.` });
+  cards.forEach(c => {
+    const pace = cardSpendPace(c);
+    if (!pace || pace.pctOver < 15) return;
+    recs.push({ id: 'pace-' + c.id, severity: 'medium', title: `${c.name} is running ~${pace.pctOver}% higher than usual`,
+      detail: `Projected to land around ${fmt(pace.projected)} this cycle vs. your ~${fmt(pace.baseline)} average — just so the full payoff isn't a surprise.` });
   });
-
-  const payoffTarget = cards.filter(c => Number(c.balance) > 0 && c.apr != null && c.apr !== '')
-    .sort((a, b) => Number(b.apr) - Number(a.apr))[0];
-
-  if (payoffTarget && netWeekly > 0) {
-    let suggested = netWeekly * 0.7;
-    let bufferNote = '';
-    if (availableAboveBuffer != null && suggested > Math.max(0, availableAboveBuffer)) {
-      suggested = Math.max(0, availableAboveBuffer);
-      bufferNote = ` (capped to keep your ${fmt(checking.minBuffer)} checking buffer intact)`;
-    }
-    if (suggested > 0) {
-      recs.push({ id: 'avalanche-' + payoffTarget.id, severity: 'medium', title: `Put extra cash toward ${payoffTarget.name}`,
-        detail: `It carries your highest APR (${payoffTarget.apr}%) — paying it down first saves the most interest. You have roughly ${fmt(netWeekly)} in discretionary cash this week; consider ${fmt(suggested)} extra toward this card${bufferNote}.` });
-    }
-  }
 
   goals.forEach(g => {
     const remaining = Number(g.target) - Number(g.current);
@@ -413,7 +411,7 @@ function buildRecommendations(cardsOverride, checkingOverride) {
 
   if (recs.length === 0) {
     recs.push({ id: 'all-good', severity: 'good', title: "You're in good shape this week",
-      detail: 'No bills due soon, utilization is healthy, and your goals are on pace.' });
+      detail: 'No bills due soon, spending is on pace, and your goals are on track.' });
   }
 
   const rank = { high: 0, medium: 1, low: 2, good: 3 };
@@ -798,7 +796,7 @@ function renderDashboard() {
     <div class="card">
       <p class="label-xs">Net worth</p>
       <p class="value-md" style="${netWorth >= 0 ? 'color:#1e7a37;' : 'color:var(--red);'}">${netWorth >= 0 ? '+' : ''}${fmt(netWorth)}</p>
-      <p class="sub">savings + checking − credit card debt</p>
+      <p class="sub">savings + checking − card balances</p>
     </div>
     <div class="card ${checkingBelowBuffer ? 'tone-red' : ''}">
       <button class="link" onclick="openCheckingForm()">
@@ -813,8 +811,8 @@ function renderDashboard() {
     </div>
     <div class="grid-2">
       <div class="card"><button class="link" onclick="setTab('cards')">
-        <p class="label-xs">Credit card debt</p><p class="value-md">${fmt(totalDebt)}</p>
-        ${totalLimit > 0 ? `<div class="progress ${utilization > 70 ? 'red' : utilization > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, utilization)}%"></div></div><p class="sub">${utilization.toFixed(0)}% utilized</p>` : ''}
+        <p class="label-xs">Card balances</p><p class="value-md">${fmt(totalDebt)}</p>
+        ${totalLimit > 0 ? `<div class="progress"><div style="width:${Math.min(100, utilization)}%"></div></div><p class="sub">${utilization.toFixed(0)}% of limit</p>` : ''}
       </button></div>
       <div class="card"><button class="link" onclick="setTab('bills')">
         <p class="label-xs">Fixed bills / mo</p><p class="value-md">${fmt(monthlyExpenses)}</p><p class="sub">${expenses.length} recurring</p>
@@ -843,21 +841,21 @@ function renderCards() {
     ${cards.length > 0 ? `
       <div class="card">
         <p class="label-xs">Total across all cards</p><p class="value-lg">${fmt(totalDebt)}</p>
-        ${totalLimit > 0 ? `<div class="progress ${(totalDebt / totalLimit) > 0.7 ? 'red' : ''}"><div style="width:${Math.min(100, (totalDebt / totalLimit) * 100)}%"></div></div><p class="sub">${fmt(totalDebt)} of ${fmt(totalLimit)} limit</p>` : ''}
+        ${totalLimit > 0 ? `<div class="progress"><div style="width:${Math.min(100, (totalDebt / totalLimit) * 100)}%"></div></div><p class="sub">${fmt(totalDebt)} of ${fmt(totalLimit)} limit</p>` : ''}
       </div>` : ''}
     ${cards.length === 0 ? `
-      <div class="empty"><p>No credit cards yet. Add one to start tracking balances and utilization.</p><button class="btn-primary" onclick="openCardForm()">Add your first card</button></div>` :
+      <div class="empty"><p>No credit cards yet. Add one to start tracking balances and spending.</p><button class="btn-primary" onclick="openCardForm()">Add your first card</button></div>` :
       cards.map(c => {
         const util = c.limit > 0 ? (Number(c.balance) / Number(c.limit)) * 100 : 0;
-        const payoff = cardPayoffEstimate(c);
+        const pace = cardSpendPace(c);
         return `<div class="card"><button class="link" onclick="openCardForm('${c.id}')">
           <div class="row-between" style="margin-bottom:0;">
             <div class="card-row-head">${cardLogoHtml(c.name)}<p style="font-weight:700; margin:0;">${c.name}</p></div>
             <p style="font-weight:700; margin:0;">${fmt(c.balance)}</p>
           </div>
-          ${c.limit > 0 ? `<div class="progress ${util > 70 ? 'red' : util > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, util)}%"></div></div>
-          <p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)} limit${c.apr != null ? ` · ${c.apr}% APR` : ''}${c.dueDay != null ? ` · due on the ${c.dueDay}${ordinal(c.dueDay)}` : ''}</p>` : ''}
-          ${payoff ? `<p class="sub" style="color:#1e7a37; margin-top:0.3rem;">On pace to pay off by ${payoff.payoffDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}</p>` : Number(c.balance) > 0 ? `<p class="sub" style="margin-top:0.3rem;">Do a couple weekly check-ins to see a payoff estimate</p>` : ''}
+          ${c.limit > 0 ? `<div class="progress"><div style="width:${Math.min(100, util)}%"></div></div>
+          <p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)} limit${c.dueDay != null ? ` · due on the ${c.dueDay}${ordinal(c.dueDay)}` : ''}</p>` : c.dueDay != null ? `<p class="sub">Due on the ${c.dueDay}${ordinal(c.dueDay)}</p>` : ''}
+          ${pace && pace.pctOver >= 15 ? `<p class="sub" style="color:var(--amber); margin-top:0.3rem;">Running ~${pace.pctOver}% higher than your ~${fmt(pace.baseline)} average month</p>` : ''}
         </button></div>`;
       }).join('')}
   `;
@@ -946,14 +944,14 @@ function renderCheckin() {
         <div class="progress"><div style="width:${((mp.dayOfMonth / mp.daysInMonth) * 100).toFixed(0)}%"></div></div>
       </div>
       <div class="card">
-        <p class="label-xs">Debt this month</p>
+        <p class="label-xs">Card spend this month</p>
         <p class="value-md" style="${mp.debtChange > 0 ? 'color:var(--red);' : mp.debtChange < 0 ? 'color:#1e7a37;' : ''}">${mp.debtChange == null ? '—' : (mp.debtChange > 0 ? '+' : '') + fmt(mp.debtChange)}</p>
         <p class="sub">${fmt(mp.totalDebtNow)} total</p>
       </div>
       <div class="card">
-        <p class="label-xs">Utilization</p>
-        <p class="value-md">${mp.utilization == null ? '—' : mp.utilization.toFixed(0) + '%'}</p>
-        ${mp.utilization != null ? `<div class="progress ${mp.utilization > 70 ? 'red' : mp.utilization > 30 ? 'amber' : ''}"><div style="width:${Math.min(100, mp.utilization)}%"></div></div>` : ''}
+        <p class="label-xs">Next card due</p>
+        <p class="value-md">${mp.nextDue ? (mp.nextDue.daysUntil <= 0 ? 'Today' : mp.nextDue.daysUntil === 1 ? 'Tomorrow' : `${mp.nextDue.daysUntil}d`) : '—'}</p>
+        <p class="sub">${mp.nextDue ? mp.nextDue.name : 'Nothing due soon'}</p>
       </div>
       <div class="card">
         <p class="label-xs">Saved this month</p>
@@ -1022,10 +1020,10 @@ function renderHistory() {
       <div class="card">
         <p class="label-xs">${new Date(selected.date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
         <div class="grid-2" style="margin-top:0.6rem;">
-          <div><p class="sub" style="margin:0;">Debt</p><p class="value-md">${fmt(selected.totalDebt)}</p></div>
+          <div><p class="sub" style="margin:0;">Card balance</p><p class="value-md">${fmt(selected.totalDebt)}</p></div>
           <div><p class="sub" style="margin:0;">Saved</p><p class="value-md">${fmt(selected.totalSaved)}</p></div>
           <div><p class="sub" style="margin:0;">Net cash flow</p><p class="value-md">${selected.netCashFlow >= 0 ? '+' : ''}${fmt(selected.netCashFlow)}</p></div>
-          <div><p class="sub" style="margin:0;">Utilization</p><p class="value-md">${selected.totalLimit > 0 ? ((selected.totalDebt / selected.totalLimit) * 100).toFixed(0) + '%' : '—'}</p></div>
+          <div><p class="sub" style="margin:0;">Checking</p><p class="value-md">${selected.checkingBalance != null ? fmt(selected.checkingBalance) : '—'}</p></div>
         </div>
         <div style="margin-top:0.6rem;"><p class="sub" style="margin:0;">Net worth</p><p class="value-md">${fmt(snapshotNetWorth(selected))}</p></div>
         ${selected.note ? `<p class="sub" style="margin-top:0.75rem; font-style:italic;">“${selected.note}”</p>` : ''}
@@ -1040,7 +1038,7 @@ function renderHistory() {
             <p class="sub" style="margin:0;">${m.checkins} check-in${m.checkins === 1 ? '' : 's'}</p>
           </div>
           <div class="grid-2" style="margin-top:0.6rem;">
-            <div><p class="sub" style="margin:0;">Debt change</p><p class="value-md" style="font-size:1rem;${m.debtChange > 0 ? `color:var(--red);` : m.debtChange < 0 ? `color:#1e7a37;` : ''}">${m.debtChange > 0 ? '+' : ''}${fmt(m.debtChange)}</p></div>
+            <div><p class="sub" style="margin:0;">Balance change</p><p class="value-md" style="font-size:1rem;${m.debtChange > 0 ? `color:var(--red);` : m.debtChange < 0 ? `color:#1e7a37;` : ''}">${m.debtChange > 0 ? '+' : ''}${fmt(m.debtChange)}</p></div>
             <div><p class="sub" style="margin:0;">Saved change</p><p class="value-md" style="font-size:1rem;${m.savedChange > 0 ? `color:#1e7a37;` : m.savedChange < 0 ? `color:var(--red);` : ''}">${m.savedChange > 0 ? '+' : ''}${fmt(m.savedChange)}</p></div>
           </div>
           <div style="margin-top:0.6rem;"><p class="sub" style="margin:0;">Net worth change</p><p class="value-md" style="font-size:1rem;${m.netWorthChange > 0 ? `color:#1e7a37;` : m.netWorthChange < 0 ? `color:var(--red);` : ''}">${m.netWorthChange > 0 ? '+' : ''}${fmt(m.netWorthChange)}</p></div>
