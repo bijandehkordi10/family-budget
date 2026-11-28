@@ -154,12 +154,14 @@ function loadState() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return JSON.parse(raw);
   } catch (e) {}
-  return { cards: [], expenses: [], income: [], goals: [], history: [], snapshots: [], checking: { balance: 0, minBuffer: 2000 }, tab: 'dashboard' };
+  return { cards: [], expenses: [], income: [], goals: [], budgets: [], history: [], snapshots: [], checking: { balance: 0, minBuffer: 2000 }, tab: 'dashboard' };
 }
 
 let state = loadState();
 if (!state.snapshots) state.snapshots = [];
 if (!state.checking) state.checking = { balance: 0, minBuffer: 2000 };
+if (!state.budgets) state.budgets = [];
+ensureBudgetsCurrentMonth();
 
 function save() {
   localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
@@ -221,6 +223,31 @@ function monthlyRollup() {
       endSaved: last.totalSaved,
     };
   });
+}
+
+function ensureBudgetsCurrentMonth() {
+  const currentKey = monthKey(todayISO());
+  state.budgets.forEach(b => {
+    if (b.resetMonth !== currentKey) {
+      b.spent = 0;
+      b.resetMonth = currentKey;
+    }
+  });
+}
+
+function budgetPace(b) {
+  const today = new Date();
+  const fractionElapsed = today.getDate() / new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+  const projected = fractionElapsed > 0 ? Number(b.spent) / fractionElapsed : Number(b.spent);
+  return { projected, pctOfLimit: Number(b.monthlyLimit) > 0 ? (projected / Number(b.monthlyLimit)) * 100 : null };
+}
+
+function savingsPaceThisMonth() {
+  const mp = monthProgressStats();
+  if (mp.savedChange == null) return null;
+  const fractionElapsed = mp.dayOfMonth / mp.daysInMonth;
+  if (fractionElapsed < 0.1) return null;
+  return mp.savedChange / fractionElapsed;
 }
 
 function monthProgressStats() {
@@ -335,11 +362,12 @@ function lastCheckinDate() {
   return state.history.reduce((latest, h) => (!latest || h.date > latest ? h.date : latest), null);
 }
 
-function buildRecommendations(cardsOverride, checkingOverride) {
+function buildRecommendations(cardsOverride, checkingOverride, budgetsOverride) {
   const cards = cardsOverride || state.cards;
   const expenses = state.expenses;
   const income = state.income;
   const goals = state.goals;
+  const budgets = budgetsOverride || state.budgets;
   const checking = checkingOverride || state.checking;
   const prior = priorBalances();
   const today = new Date();
@@ -382,6 +410,14 @@ function buildRecommendations(cardsOverride, checkingOverride) {
     if (!pace || pace.pctOver < 15) return;
     recs.push({ id: 'pace-' + c.id, severity: 'medium', title: `${c.name} is running ~${pace.pctOver}% higher than usual`,
       detail: `Projected to land around ${fmt(pace.projected)} this cycle vs. your ~${fmt(pace.baseline)} average — just so the full payoff isn't a surprise.` });
+  });
+
+  budgets.forEach(b => {
+    const pace = budgetPace(b);
+    if (pace.pctOfLimit == null || pace.pctOfLimit < 100) return;
+    recs.push({ id: 'budget-' + b.id, severity: pace.pctOfLimit > 130 ? 'high' : 'medium',
+      title: `${b.name} is on pace to go ${fmt(pace.projected - Number(b.monthlyLimit))} over budget`,
+      detail: `Projected ~${fmt(pace.projected)} this month vs. your ${fmt(b.monthlyLimit)} budget (${fmt(b.spent)} spent so far).` });
   });
 
   goals.forEach(g => {
@@ -647,6 +683,45 @@ function submitAddFunds(e, id) {
   return false;
 }
 
+/* ---------- entity forms: budgets ---------- */
+function openBudgetForm(id) {
+  const b = id ? state.budgets.find(x => x.id === id) : null;
+  openSheet(b ? 'Edit budget' : 'Add budget', `
+    <form onsubmit="return submitBudget(event, '${id || ''}')">
+      <label class="field"><span>Name</span><input name="name" required placeholder="e.g. Entertainment, Eating out" value="${b ? b.name : ''}" /></label>
+      <label class="field"><span>Monthly budget</span><input name="monthlyLimit" type="number" step="0.01" required value="${b ? b.monthlyLimit : ''}" /></label>
+      ${b ? `<label class="field"><span>Spent so far this month</span><input name="spent" type="number" step="0.01" value="${b.spent}" /></label>` : ''}
+      <div class="btn-row">
+        ${b ? `<button type="button" class="btn-danger" onclick="deleteBudget('${id}')">Delete</button>` : ''}
+        <button type="submit" class="btn-primary btn-block">${b ? 'Save changes' : 'Add budget'}</button>
+      </div>
+    </form>`);
+}
+function submitBudget(e, id) {
+  e.preventDefault();
+  const f = e.target;
+  const payload = { name: f.name.value, monthlyLimit: Number(f.monthlyLimit.value) || 0 };
+  if (id) {
+    const b = state.budgets.find(x => x.id === id);
+    Object.assign(b, payload);
+    if (f.spent) b.spent = Number(f.spent.value) || 0;
+  } else {
+    payload.id = uid();
+    payload.spent = 0;
+    payload.resetMonth = monthKey(todayISO());
+    state.budgets.push(payload);
+  }
+  closeSheet();
+  save();
+  return false;
+}
+function deleteBudget(id) {
+  if (!confirm('Delete this budget?')) return;
+  state.budgets = state.budgets.filter(b => b.id !== id);
+  closeSheet();
+  save();
+}
+
 /* ---------- checking account ---------- */
 function openCheckingForm() {
   const c = state.checking;
@@ -694,15 +769,18 @@ function jumpToMonth(year, month) {
 }
 
 let checkinChecking = null;
+let checkinBudgets = null;
 let checkinNote = '';
 let justCheckedInStreak = null;
 function openCheckinTab() {
   if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
   if (checkinChecking == null) checkinChecking = String(state.checking.balance);
+  if (!checkinBudgets) checkinBudgets = Object.fromEntries(state.budgets.map(b => [b.id, b.spent]));
   checkinResults = null;
 }
 function updateCheckinValue(id, value) { checkinValues[id] = value; }
 function updateCheckinChecking(value) { checkinChecking = value; }
+function updateCheckinBudget(id, value) { checkinBudgets[id] = value; }
 function updateCheckinNote(value) { checkinNote = value; }
 function submitCheckin() {
   const updatedCards = state.cards.map(c => ({ ...c, balance: Number(checkinValues[c.id] ?? c.balance) || 0 }));
@@ -711,6 +789,7 @@ function submitCheckin() {
     state.history.push({ id: uid(), cardId: c.id, balance: c.balance, date: todayISO() });
   });
   state.checking.balance = Number(checkinChecking) || 0;
+  state.budgets.forEach(b => { b.spent = Number(checkinBudgets[b.id] ?? b.spent) || 0; });
   checkinResults = buildRecommendations(updatedCards, state.checking);
 
   const totalDebt = updatedCards.reduce((s, c) => s + Number(c.balance), 0);
@@ -727,6 +806,7 @@ function submitCheckin() {
   justCheckedInStreak = currentStreak();
   checkinValues = null;
   checkinChecking = null;
+  checkinBudgets = null;
   checkinNote = '';
   save();
 }
@@ -787,6 +867,23 @@ function renderDashboard() {
         <div style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.5rem;">
           ${coming.slice(0, 5).map(d => `<div class="row-between" style="margin-bottom:0;"><p style="margin:0; font-size:0.9rem;">${d.name}</p><p class="sub" style="margin:0;">${d.daysUntil <= 0 ? 'today' : d.daysUntil === 1 ? 'tomorrow' : `in ${d.daysUntil}d`} · ${fmt(d.amount)}</p></div>`).join('')}
         </div>
+      </div>` : ''}
+    ${state.budgets.length > 0 ? `
+      <div class="card">
+        <button class="link" onclick="setTab('bills')">
+          <p class="label-xs">Budgets</p>
+          <div style="margin-top:0.5rem; display:flex; flex-direction:column; gap:0.6rem;">
+            ${state.budgets.map(b => {
+              const pct = Number(b.monthlyLimit) > 0 ? (Number(b.spent) / Number(b.monthlyLimit)) * 100 : 0;
+              const pace = budgetPace(b);
+              const tone = pace && pace.pctOfLimit != null ? (pace.pctOfLimit > 100 ? 'red' : pace.pctOfLimit > 85 ? 'amber' : '') : '';
+              return `<div>
+                <div class="row-between" style="margin-bottom:0;"><p style="margin:0; font-size:0.9rem;">${b.name}</p><p class="sub" style="margin:0;">${fmt(b.spent)} / ${fmt(b.monthlyLimit)}</p></div>
+                <div class="progress ${tone}" style="margin-top:0.3rem;"><div style="width:${Math.min(100, pct)}%"></div></div>
+              </div>`;
+            }).join('')}
+          </div>
+        </button>
       </div>` : ''}
     <div class="card tone-teal">
       <p style="margin:0; font-size:0.85rem; opacity:0.8;">Net cash flow</p>
@@ -863,6 +960,7 @@ function renderCards() {
 
 function renderBills() {
   const expenses = state.expenses;
+  const budgets = state.budgets;
   const total = expenses.reduce((s, e) => s + Number(e.amount), 0);
   const sorted = expenses.slice().sort((a, b) => (a.dueDay ?? 99) - (b.dueDay ?? 99));
   return `
@@ -875,6 +973,23 @@ function renderBills() {
           <div><p style="font-weight:700; margin:0;">${x.name}</p><p class="sub">${x.category ?? 'Uncategorized'}${x.dueDay != null ? ` · due on the ${x.dueDay}${ordinal(x.dueDay)}` : ''}</p></div>
           <p style="font-weight:700; margin:0;">${fmt(x.amount)}</p>
         </div></button></div>`).join('')}
+
+    <div class="row-between" style="margin-top:2rem;">
+      <p style="font-size:1.3rem; font-weight:600; margin:0; letter-spacing:-0.015em;">Budgets</p>
+      <button class="btn-primary btn-sm" onclick="openBudgetForm()">+ Add</button>
+    </div>
+    ${budgets.length === 0 ? `
+      <div class="empty"><p>No budgets yet. Add a monthly cap for flexible spending like eating out or entertainment.</p><button class="btn-primary" onclick="openBudgetForm()">Add your first budget</button></div>` :
+      budgets.map(b => {
+        const pct = Number(b.monthlyLimit) > 0 ? (Number(b.spent) / Number(b.monthlyLimit)) * 100 : 0;
+        const pace = budgetPace(b);
+        const tone = pace && pace.pctOfLimit != null ? (pace.pctOfLimit > 100 ? 'red' : pace.pctOfLimit > 85 ? 'amber' : '') : '';
+        return `<div class="card"><button class="link" onclick="openBudgetForm('${b.id}')">
+          <div class="row-between" style="margin-bottom:0;"><p style="font-weight:700; margin:0;">${b.name}</p><p style="font-weight:700; margin:0;">${fmt(b.spent)} / ${fmt(b.monthlyLimit)}</p></div>
+          <div class="progress ${tone}"><div style="width:${Math.min(100, pct)}%"></div></div>
+          <p class="sub">${pace ? `On pace for ~${fmt(pace.projected)} this month` : `${pct.toFixed(0)}% used so far`}</p>
+        </button></div>`;
+      }).join('')}
   `;
 }
 
@@ -935,6 +1050,7 @@ function renderCheckin() {
   }
   if (!checkinValues) openCheckinTab();
   const mp = monthProgressStats();
+  const savingsPace = savingsPaceThisMonth();
   return `
     <h1 class="page-title">Weekly Check-in</h1>
     <div class="grid-2" style="margin-bottom:1.25rem;">
@@ -956,7 +1072,7 @@ function renderCheckin() {
       <div class="card">
         <p class="label-xs">Saved this month</p>
         <p class="value-md" style="${mp.savedChange > 0 ? 'color:#1e7a37;' : mp.savedChange < 0 ? 'color:var(--red);' : ''}">${mp.savedChange == null ? '—' : (mp.savedChange > 0 ? '+' : '') + fmt(mp.savedChange)}</p>
-        <p class="sub">${fmt(mp.totalSavedNow)} total</p>
+        <p class="sub">${savingsPace == null ? fmt(mp.totalSavedNow) + ' total' : `On pace for ~${fmt(savingsPace)} by month end`}</p>
       </div>
     </div>
     <p style="font-size:0.9rem; color:var(--slate-500); margin-top:-0.5rem;">Update each card's current balance, then save to get this week's recommendations.</p>
@@ -971,6 +1087,12 @@ function renderCheckin() {
         <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p></div>
         <label class="field" style="margin-bottom:0;"><span>Current balance</span>
           <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
+        </label>
+      </div>`).join('')}
+    ${state.budgets.map(b => `
+      <div class="card">
+        <label class="field" style="margin-bottom:0;"><span>${b.name} — spent so far this month (of ${fmt(b.monthlyLimit)})</span>
+          <input type="number" step="0.01" value="${checkinBudgets[b.id]}" oninput="updateCheckinBudget('${b.id}', this.value)" />
         </label>
       </div>`).join('')}
     <div class="card">
