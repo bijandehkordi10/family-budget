@@ -311,7 +311,7 @@ function upcomingItems(daysAhead) {
   const today = new Date();
   return []
     .concat(state.cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
-    .concat(state.expenses.filter(e => e.dueDay).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .concat(state.expenses.filter(e => e.dueDay && !e.paidWith).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
     .filter(d => d.daysUntil <= daysAhead)
     .sort((a, b) => a.daysUntil - b.daysUntil);
 }
@@ -391,7 +391,7 @@ function buildRecommendations(cardsOverride, checkingOverride, budgetsOverride) 
 
   const dueSoon = []
     .concat(cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ kind: 'card', name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
-    .concat(expenses.filter(e => e.dueDay).map(e => ({ kind: 'expense', name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .concat(expenses.filter(e => e.dueDay && !e.paidWith).map(e => ({ kind: 'expense', name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
     .filter(d => d.daysUntil <= 7)
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
@@ -551,6 +551,7 @@ function deleteCard(id) {
   if (!confirm('Delete this card?')) return;
   state.cards = state.cards.filter(c => c.id !== id);
   state.history = state.history.filter(h => h.cardId !== id);
+  state.expenses.forEach(e => { if (e.paidWith === id) e.paidWith = null; });
   closeSheet();
   save();
 }
@@ -572,6 +573,13 @@ function openExpenseForm(id) {
           ${CATEGORIES.map(c => `<option ${x && x.category === c ? 'selected' : ''}>${c}</option>`).join('')}
         </select>
       </label>
+      <label class="field"><span>Paid with</span>
+        <select name="paidWith">
+          <option value="">Checking / autopay</option>
+          ${state.cards.map(c => `<option value="${c.id}" ${x && x.paidWith === c.id ? 'selected' : ''}>Charged to ${c.name}</option>`).join('')}
+        </select>
+      </label>
+      <p class="sub" style="margin-top:-0.5rem; margin-bottom:1rem;">If this bill is charged to a card instead of autodrafted from checking, pick that card — its own due date already covers this, so you won't get a duplicate reminder.</p>
       <div class="btn-row">
         ${x ? `<button type="button" class="btn-danger" onclick="deleteExpense('${id}')">Delete</button>` : ''}
         <button type="submit" class="btn-primary btn-block">${x ? 'Save changes' : 'Add bill'}</button>
@@ -582,7 +590,8 @@ function submitExpense(e, id) {
   e.preventDefault();
   const f = e.target;
   const payload = { name: f.name.value, amount: Number(f.amount.value) || 0,
-    dueDay: f.dueDay.value ? Number(f.dueDay.value) : null, category: f.category.value || null };
+    dueDay: f.dueDay.value ? Number(f.dueDay.value) : null, category: f.category.value || null,
+    paidWith: f.paidWith.value || null };
   if (id) Object.assign(state.expenses.find(x => x.id === id), payload);
   else { payload.id = uid(); state.expenses.push(payload); }
   closeSheet();
@@ -968,11 +977,14 @@ function renderBills() {
     ${expenses.length > 0 ? `<div class="card"><p class="label-xs">Total fixed expenses / month</p><p class="value-lg">${fmt(total)}</p></div>` : ''}
     ${expenses.length === 0 ? `
       <div class="empty"><p>No recurring bills yet. Add rent, subscriptions, insurance, and loan payments.</p><button class="btn-primary" onclick="openExpenseForm()">Add your first bill</button></div>` :
-      sorted.map(x => `<div class="card"><button class="link" onclick="openExpenseForm('${x.id}')">
+      sorted.map(x => {
+        const paidCard = x.paidWith ? state.cards.find(c => c.id === x.paidWith) : null;
+        return `<div class="card"><button class="link" onclick="openExpenseForm('${x.id}')">
         <div class="row-between" style="margin-bottom:0;">
-          <div><p style="font-weight:700; margin:0;">${x.name}</p><p class="sub">${x.category ?? 'Uncategorized'}${x.dueDay != null ? ` · due on the ${x.dueDay}${ordinal(x.dueDay)}` : ''}</p></div>
+          <div><p style="font-weight:700; margin:0;">${x.name}</p><p class="sub">${x.category ?? 'Uncategorized'}${paidCard ? ` · charged to ${paidCard.name}` : x.dueDay != null ? ` · due on the ${x.dueDay}${ordinal(x.dueDay)}` : ''}</p></div>
           <p style="font-weight:700; margin:0;">${fmt(x.amount)}</p>
-        </div></button></div>`).join('')}
+        </div></button></div>`;
+      }).join('')}
 
     <div class="row-between" style="margin-top:2rem;">
       <p style="font-size:1.3rem; font-weight:600; margin:0; letter-spacing:-0.015em;">Budgets</p>
