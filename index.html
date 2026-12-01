@@ -105,6 +105,9 @@
   }
   .checkin-row { display: flex; align-items: center; gap: 0.5rem; }
   .checkin-row .field { flex: 1; margin-bottom: 0; }
+  .card-row-head .paid-btn { margin-left: auto; }
+  .paid-btn { background: var(--slate-100); color: var(--slate-700); white-space: nowrap; }
+  .paid-btn.paid { background: rgba(52,199,89,0.15); color: #1e7a37; }
   .rec-item { display: flex; align-items: flex-start; gap: 0.65rem; }
   .dot { width: 0.5rem; height: 0.5rem; border-radius: 999px; margin-top: 0.4rem; flex-shrink: 0; }
   .dot.high { background: var(--red); }
@@ -780,6 +783,7 @@ function jumpToMonth(year, month) {
 let checkinChecking = null;
 let checkinBudgets = null;
 let checkinNote = '';
+let checkinPaid = {}; // cardId -> balance before it was marked paid
 let justCheckedInStreak = null;
 function openCheckinTab() {
   if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
@@ -791,6 +795,22 @@ function updateCheckinValue(id, value) { checkinValues[id] = value; }
 function updateCheckinChecking(value) { checkinChecking = value; }
 function updateCheckinBudget(id, value) { checkinBudgets[id] = value; }
 function updateCheckinNote(value) { checkinNote = value; }
+function togglePaidInFull(id) {
+  const checking = Number(checkinChecking) || 0;
+  if (id in checkinPaid) {
+    const amt = checkinPaid[id];
+    checkinValues[id] = amt;
+    checkinChecking = String(+(checking + amt).toFixed(2));
+    delete checkinPaid[id];
+  } else {
+    const amt = Number(checkinValues[id]) || 0;
+    if (amt <= 0) return;
+    checkinPaid[id] = amt;
+    checkinValues[id] = 0;
+    checkinChecking = String(+(checking - amt).toFixed(2));
+  }
+  render();
+}
 function submitCheckin() {
   const updatedCards = state.cards.map(c => ({ ...c, balance: Number(checkinValues[c.id] ?? c.balance) || 0 }));
   updatedCards.forEach(c => {
@@ -817,6 +837,7 @@ function submitCheckin() {
   checkinChecking = null;
   checkinBudgets = null;
   checkinNote = '';
+  checkinPaid = {};
   save();
 }
 
@@ -1093,10 +1114,13 @@ function renderCheckin() {
         <input type="number" step="0.01" value="${checkinChecking}" oninput="updateCheckinChecking(this.value)" />
       </label>
       <p class="sub" style="margin-top:0.5rem;">Keep at least ${fmt(state.checking.minBuffer)} here for daycare and other autodrafts.</p>
+      ${Object.keys(checkinPaid).length ? `<p class="sub" style="margin-top:0.35rem; color:#1e7a37;">Paid off today: ${fmt(Object.values(checkinPaid).reduce((s, v) => s + v, 0))} · ${fmt(Math.max(0, (Number(checkinChecking) || 0) - Number(state.checking.minBuffer)))} left above your buffer to move to savings</p>` : ''}
     </div>
     ${state.cards.map(c => `
       <div class="card">
-        <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p></div>
+        <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p>
+          <button type="button" class="btn-sm paid-btn ${c.id in checkinPaid ? 'paid' : ''}" onclick="togglePaidInFull('${c.id}')">${c.id in checkinPaid ? `✓ Paid ${fmt(checkinPaid[c.id])}` : 'Paid in full'}</button>
+        </div>
         <label class="field" style="margin-bottom:0;"><span>Current balance</span>
           <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
         </label>
