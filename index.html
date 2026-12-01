@@ -131,6 +131,20 @@
   .cal-cell.has-data { background: var(--slate-900); color: #fff; font-weight: 600; cursor: pointer; }
   .cal-cell.has-data.selected { background: var(--teal); }
   .card-row-head { display: flex; align-items: center; gap: 0.6rem; }
+  .owner-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; align-items: start; }
+  .owner-head { background: var(--slate-900); color: #fff; border-radius: 1rem; padding: 0.8rem 0.9rem; margin-bottom: 0.6rem; }
+  .owner-head .name { font-size: 0.95rem; font-weight: 700; margin: 0; }
+  .owner-head .amt { font-size: 1.25rem; font-weight: 600; margin: 0.2rem 0 0; letter-spacing: -0.01em; }
+  .owner-head .cnt { font-size: 0.7rem; opacity: 0.7; margin: 0.1rem 0 0; }
+  .mini-card { background: var(--slate-100); border-radius: 0.9rem; padding: 0.75rem; margin-bottom: 0.5rem; }
+  .mini-card.has-bal { background: #fff; box-shadow: inset 0 0 0 1.5px var(--slate-200); }
+  .mini-card button.link { all: unset; cursor: pointer; display: block; width: 100%; box-sizing: border-box; }
+  .mini-card .card-logo, .mini-card .mc-logo { display: inline-flex; }
+  .mini-card .mc-name { font-size: 0.82rem; font-weight: 600; margin: 0.45rem 0 0; color: var(--slate-700); line-height: 1.2; }
+  .mini-card .mc-bal { font-size: 1.15rem; font-weight: 700; margin: 0.15rem 0 0; color: var(--slate-900); }
+  .mini-card .mc-bal.zero { color: var(--slate-400); font-weight: 500; }
+  .mini-card .sub { font-size: 0.68rem; margin-top: 0.25rem; }
+  .mini-card .progress { margin-top: 0.4rem; }
   .card-logo {
     flex-shrink: 0; min-width: 42px; height: 27px; border-radius: 6px; display: flex; align-items: center;
     justify-content: center; font-size: 8.5px; font-weight: 800; letter-spacing: 0.01em; text-align: center;
@@ -168,6 +182,17 @@ if (!state.retirement) state.retirement = [
   { id: 'roth-bijan', name: 'Bijan Roth IRA', balance: 37218.51 },
   { id: 'roth-kayla', name: 'Kayla Roth IRA', balance: 25665 },
 ];
+const KAYLA_CARD_HINTS = ['kayla', 'navy', 'marriot', 'target', 'citi', 'dlta'];
+function inferOwner(name) {
+  const n = (name || '').toLowerCase();
+  return KAYLA_CARD_HINTS.some(h => n.includes(h)) ? 'kayla' : 'bijan';
+}
+(state.cards || []).forEach(c => { if (!c.owner) c.owner = inferOwner(c.name); });
+function cardDisplayName(name) {
+  const n = (name || '').replace(/\s*\((bijan|kayla)\)\s*$/i, '').trim() || name;
+  const aliases = { delta: 'Delta Gold', dlta: 'Delta Gold', navy: 'Navy Federal' };
+  return aliases[n.toLowerCase()] || n;
+}
 function retirementTotal() { return state.retirement.reduce((s, a) => s + Number(a.balance || 0), 0); }
 ensureBudgetsCurrentMonth();
 
@@ -523,6 +548,10 @@ function openCardForm(id) {
   openSheet(c ? 'Edit card' : 'Add credit card', `
     <form onsubmit="return submitCard(event, '${id || ''}')">
       <label class="field"><span>Card name</span><input name="name" required placeholder="e.g. Chase Sapphire" value="${c ? c.name : ''}" /></label>
+      <label class="field"><span>Whose card</span><select name="owner">
+        <option value="bijan" ${!c || c.owner !== 'kayla' ? 'selected' : ''}>Bijan</option>
+        <option value="kayla" ${c && c.owner === 'kayla' ? 'selected' : ''}>Kayla</option>
+      </select></label>
       <div class="field-row">
         <label class="field"><span>Current balance</span><input name="balance" type="number" step="0.01" required value="${c ? c.balance : ''}" /></label>
         <label class="field"><span>Credit limit</span><input name="limit" type="number" step="0.01" value="${c ? c.limit : ''}" /></label>
@@ -541,7 +570,7 @@ function submitCard(e, id) {
   e.preventDefault();
   const f = e.target;
   const balance = Number(f.balance.value) || 0;
-  const payload = { name: f.name.value, balance, limit: Number(f.limit.value) || 0,
+  const payload = { name: f.name.value, owner: f.owner.value, balance, limit: Number(f.limit.value) || 0,
     apr: f.apr.value ? Number(f.apr.value) : null, dueDay: f.dueDay.value ? Number(f.dueDay.value) : null };
   if (id) {
     Object.assign(state.cards.find(c => c.id === id), payload);
@@ -1021,19 +1050,27 @@ function renderCards() {
       </div>` : ''}
     ${cards.length === 0 ? `
       <div class="empty"><p>No credit cards yet. Add one to start tracking balances and spending.</p><button class="btn-primary" onclick="openCardForm()">Add your first card</button></div>` :
-      cards.map(c => {
-        const util = c.limit > 0 ? (Number(c.balance) / Number(c.limit)) * 100 : 0;
-        const pace = cardSpendPace(c);
-        return `<div class="card"><button class="link" onclick="openCardForm('${c.id}')">
-          <div class="row-between" style="margin-bottom:0;">
-            <div class="card-row-head">${cardLogoHtml(c.name)}<p style="font-weight:700; margin:0;">${c.name}</p></div>
-            <p style="font-weight:700; margin:0;">${fmt(c.balance)}</p>
-          </div>
-          ${c.limit > 0 ? `<div class="progress"><div style="width:${Math.min(100, util)}%"></div></div>
-          <p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)} limit${c.dueDay != null ? ` · due on the ${c.dueDay}${ordinal(c.dueDay)}` : ''}</p>` : c.dueDay != null ? `<p class="sub">Due on the ${c.dueDay}${ordinal(c.dueDay)}</p>` : ''}
-          ${pace && pace.pctOver >= 15 ? `<p class="sub" style="color:var(--amber); margin-top:0.3rem;">Running ~${pace.pctOver}% higher than your ~${fmt(pace.baseline)} average month</p>` : ''}
-        </button></div>`;
-      }).join('')}
+      `<div class="owner-cols">${['bijan', 'kayla'].map(o => {
+        const mine = cards.filter(c => (c.owner || inferOwner(c.name)) === o)
+          .sort((x, y) => Number(y.balance) - Number(x.balance) || x.name.localeCompare(y.name));
+        const sum = mine.reduce((t, c) => t + Number(c.balance), 0);
+        return `<div>
+          <div class="owner-head"><p class="name">${o === 'bijan' ? 'Bijan' : 'Kayla'}</p><p class="amt">${fmt(sum)}</p><p class="cnt">${mine.length} card${mine.length === 1 ? '' : 's'}</p></div>
+          ${mine.map(c => {
+            const util = c.limit > 0 ? (Number(c.balance) / Number(c.limit)) * 100 : 0;
+            const pace = cardSpendPace(c);
+            const bal = Number(c.balance);
+            return `<div class="mini-card ${bal > 0 ? 'has-bal' : ''}"><button class="link" onclick="openCardForm('${c.id}')">
+              ${cardLogoHtml(c.name)}
+              <p class="mc-name">${cardDisplayName(c.name)}</p>
+              <p class="mc-bal ${bal > 0 ? '' : 'zero'}">${fmt(c.balance)}</p>
+              ${c.limit > 0 ? `<div class="progress"><div style="width:${Math.min(100, util)}%"></div></div><p class="sub">${util.toFixed(0)}% of ${fmt(c.limit)}</p>` : ''}
+              ${c.dueDay != null ? `<p class="sub">Due the ${c.dueDay}${ordinal(c.dueDay)}</p>` : ''}
+              ${pace && pace.pctOver >= 15 ? `<p class="sub" style="color:var(--amber);">~${pace.pctOver}% above avg</p>` : ''}
+            </button></div>`;
+          }).join('') || '<p class="sub">No cards yet</p>'}
+        </div>`;
+      }).join('')}</div>`}
   `;
 }
 
