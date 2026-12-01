@@ -136,6 +136,12 @@
   .owner-head .name { font-size: 0.95rem; font-weight: 700; margin: 0; }
   .owner-head .amt { font-size: 1.25rem; font-weight: 600; margin: 0.2rem 0 0; letter-spacing: -0.01em; }
   .owner-head .cnt { font-size: 0.7rem; opacity: 0.7; margin: 0.1rem 0 0; }
+  .checkin-cols .card { padding: 0.85rem; margin-bottom: 0.5rem; }
+  .checkin-cols .card-row-head p { font-size: 0.9rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .checkin-cols .paid-btn { width: 100%; margin-bottom: 0.6rem; background: #fff; box-shadow: inset 0 0 0 1px var(--slate-200); }
+  .checkin-cols .paid-btn.paid { background: rgba(52,199,89,0.15); box-shadow: none; }
+  .checkin-cols .checkin-row { flex-direction: column; align-items: stretch; gap: 0.5rem; }
+  .checkin-cols .checkin-row input { width: 100%; box-sizing: border-box; min-width: 0; }
   .mini-card { background: var(--slate-100); border-radius: 0.9rem; padding: 0.75rem; margin-bottom: 0.5rem; }
   .mini-card.has-bal { background: #fff; box-shadow: inset 0 0 0 1.5px var(--slate-200); }
   .mini-card button.link { all: unset; cursor: pointer; display: block; width: 100%; box-sizing: border-box; }
@@ -1202,20 +1208,27 @@ function renderCheckin() {
       <p class="sub" style="margin-top:0.5rem;">Keep at least ${fmt(state.checking.minBuffer)} here for daycare and other autodrafts.</p>
       ${Object.keys(checkinPaid).length ? `<p class="sub" style="margin-top:0.35rem; color:#1e7a37;">Paid off today: ${fmt(Object.values(checkinPaid).reduce((s, v) => s + v, 0))} · ${fmt(Math.max(0, (Number(checkinChecking) || 0) - Number(state.checking.minBuffer)))} left above your buffer to move to savings</p>` : ''}
     </div>
-    ${state.cards.map(c => `
-      <div class="card">
-        <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p>
+    <div class="owner-cols checkin-cols">${['bijan', 'kayla'].map(o => {
+      const mine = state.cards.filter(c => (c.owner || inferOwner(c.name)) === o)
+        .sort((x, y) => Number(y.balance) - Number(x.balance) || x.name.localeCompare(y.name));
+      const sum = mine.reduce((t, c) => t + (Number(checkinValues[c.id]) || 0), 0);
+      return `<div>
+        <div class="owner-head"><p class="name">${o === 'bijan' ? 'Bijan' : 'Kayla'}</p><p class="amt">${fmt(sum)}</p><p class="cnt">${mine.length} card${mine.length === 1 ? '' : 's'}</p></div>
+        ${mine.map(c => `
+        <div class="card">
+          <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${cardDisplayName(c.name)}</p></div>
           <button type="button" class="btn-sm paid-btn ${isPaidInFull(c.id) ? 'paid' : ''}" onclick="togglePaidInFull('${c.id}')">${isPaidInFull(c.id) ? '✓ Paid in full' : 'Paid in full'}</button>
-        </div>
-        <div class="checkin-row">
-          <label class="field"><span>Current balance</span>
-            <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
-          </label>
-          <label class="field"><span>Paid</span>
-            <input type="number" step="0.01" min="0" inputmode="decimal" placeholder="0" value="${checkinPaid[c.id] || ''}" onchange="setPaidAmount('${c.id}', this.value)" />
-          </label>
-        </div>
-      </div>`).join('')}
+          <div class="checkin-row">
+            <label class="field"><span>Current balance</span>
+              <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
+            </label>
+            <label class="field"><span>Paid</span>
+              <input type="number" step="0.01" min="0" inputmode="decimal" placeholder="0" value="${checkinPaid[c.id] || ''}" onchange="setPaidAmount('${c.id}', this.value)" />
+            </label>
+          </div>
+        </div>`).join('') || '<p class="sub">No cards yet</p>'}
+      </div>`;
+    }).join('')}</div>
     ${state.budgets.map(b => `
       <div class="card">
         <label class="field" style="margin-bottom:0;"><span>${b.name} — spent so far this month (of ${fmt(b.monthlyLimit)})</span>
