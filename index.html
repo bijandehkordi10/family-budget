@@ -164,6 +164,11 @@ let state = loadState();
 if (!state.snapshots) state.snapshots = [];
 if (!state.checking) state.checking = { balance: 0, minBuffer: 2000 };
 if (!state.budgets) state.budgets = [];
+if (!state.retirement) state.retirement = [
+  { id: 'roth-bijan', name: 'Bijan Roth IRA', balance: 37218.51 },
+  { id: 'roth-kayla', name: 'Kayla Roth IRA', balance: 25665 },
+];
+function retirementTotal() { return state.retirement.reduce((s, a) => s + Number(a.balance || 0), 0); }
 ensureBudgetsCurrentMonth();
 
 function save() {
@@ -338,13 +343,13 @@ function currentStreak() {
 }
 
 function snapshotNetWorth(s) {
-  return Number(s.totalSaved || 0) + Number(s.checkingBalance || 0) - Number(s.totalDebt || 0);
+  return Number(s.totalSaved || 0) + Number(s.checkingBalance || 0) + Number(s.retirementTotal != null ? s.retirementTotal : retirementTotal()) - Number(s.totalDebt || 0);
 }
 
 function netWorthNow() {
   const totalDebt = state.cards.reduce((s, c) => s + Number(c.balance), 0);
   const totalSaved = state.goals.reduce((s, g) => s + Number(g.current), 0);
-  return totalSaved + Number(state.checking.balance) - totalDebt;
+  return totalSaved + Number(state.checking.balance) + retirementTotal() - totalDebt;
 }
 
 /* ---------- recommendations engine ---------- */
@@ -754,6 +759,32 @@ function submitChecking(e) {
   return false;
 }
 
+/* ---------- retirement accounts ---------- */
+function openRetirementForm() {
+  openSheet('Retirement accounts', `
+    <form onsubmit="return submitRetirement(event)">
+      ${state.retirement.map(a => `<label class="field"><span>${a.name}</span><input name="bal_${a.id}" type="number" step="0.01" value="${a.balance}" /></label>`).join('')}
+      <p class="label-xs" style="margin-top:0.5rem;">Add another account (optional)</p>
+      <label class="field"><span>Name</span><input name="newName" placeholder="e.g. 401k" /></label>
+      <label class="field"><span>Balance</span><input name="newBalance" type="number" step="0.01" /></label>
+      <p class="sub" style="margin-top:-0.5rem; margin-bottom:1rem;">Clear a balance field to remove that account.</p>
+      <button type="submit" class="btn-primary btn-block">Save</button>
+    </form>`);
+}
+function submitRetirement(e) {
+  e.preventDefault();
+  const f = e.target;
+  state.retirement = state.retirement
+    .filter(a => f['bal_' + a.id].value !== '')
+    .map(a => ({ ...a, balance: Number(f['bal_' + a.id].value) || 0 }));
+  if (f.newName.value.trim() && f.newBalance.value !== '') {
+    state.retirement.push({ id: uid(), name: f.newName.value.trim(), balance: Number(f.newBalance.value) || 0 });
+  }
+  closeSheet();
+  save();
+  return false;
+}
+
 /* ---------- weekly check-in ---------- */
 let checkinValues = null;
 let checkinResults = null;
@@ -835,7 +866,7 @@ function submitCheckin() {
   const totalSaved = state.goals.reduce((s, g) => s + Number(g.current), 0);
   state.snapshots.push({
     id: uid(), date: todayISO(), totalDebt, totalLimit, monthlyIncome, monthlyExpenses,
-    netCashFlow: monthlyIncome - monthlyExpenses, totalSaved, checkingBalance: state.checking.balance,
+    netCashFlow: monthlyIncome - monthlyExpenses, totalSaved, checkingBalance: state.checking.balance, retirementTotal: retirementTotal(),
     note: checkinNote.trim() || null,
   });
 
@@ -930,7 +961,7 @@ function renderDashboard() {
     <div class="card">
       <p class="label-xs">Net worth</p>
       <p class="value-md" style="${netWorth >= 0 ? 'color:#1e7a37;' : 'color:var(--red);'}">${netWorth >= 0 ? '+' : ''}${fmt(netWorth)}</p>
-      <p class="sub">savings + checking − card balances</p>
+      <p class="sub">savings + checking + retirement − card balances</p>
     </div>
     <div class="card ${checkingBelowBuffer ? 'tone-red' : ''}">
       <button class="link" onclick="openCheckingForm()">
@@ -940,6 +971,17 @@ function renderDashboard() {
             <p class="value-md">${fmt(state.checking.balance)}</p>
           </div>
           <p class="sub" style="margin:0; text-align:right; ${checkingBelowBuffer ? 'color:var(--red); font-weight:600;' : ''}">${checkingBelowBuffer ? `${fmt(-checkingAboveBuffer)} below` : `${fmt(checkingAboveBuffer)} above`} ${fmt(state.checking.minBuffer)} min</p>
+        </div>
+      </button>
+    </div>
+    <div class="card">
+      <button class="link" onclick="openRetirementForm()">
+        <div class="row-between" style="margin-bottom:0;">
+          <div>
+            <p class="label-xs">Retirement</p>
+            <p class="value-md">${fmt(retirementTotal())}</p>
+          </div>
+          <p class="sub" style="margin:0; text-align:right;">${state.retirement.map(a => `${a.name}: ${fmt(a.balance)}`).join('<br>')}</p>
         </div>
       </button>
     </div>
