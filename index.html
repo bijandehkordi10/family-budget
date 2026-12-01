@@ -795,20 +795,27 @@ function updateCheckinValue(id, value) { checkinValues[id] = value; }
 function updateCheckinChecking(value) { checkinChecking = value; }
 function updateCheckinBudget(id, value) { checkinBudgets[id] = value; }
 function updateCheckinNote(value) { checkinNote = value; }
+// checkinPaid[id] = amount paid toward that card this check-in.
+// Changing it moves the same amount off the card balance and out of checking.
+function applyPaidDelta(id, delta) {
+  checkinValues[id] = +((Number(checkinValues[id]) || 0) - delta).toFixed(2);
+  checkinChecking = String(+((Number(checkinChecking) || 0) - delta).toFixed(2));
+  const total = +((checkinPaid[id] || 0) + delta).toFixed(2);
+  if (total > 0) checkinPaid[id] = total; else delete checkinPaid[id];
+}
+function isPaidInFull(id) { return (checkinPaid[id] || 0) > 0 && Number(checkinValues[id]) === 0; }
 function togglePaidInFull(id) {
-  const checking = Number(checkinChecking) || 0;
-  if (id in checkinPaid) {
-    const amt = checkinPaid[id];
-    checkinValues[id] = amt;
-    checkinChecking = String(+(checking + amt).toFixed(2));
-    delete checkinPaid[id];
-  } else {
-    const amt = Number(checkinValues[id]) || 0;
-    if (amt <= 0) return;
-    checkinPaid[id] = amt;
-    checkinValues[id] = 0;
-    checkinChecking = String(+(checking - amt).toFixed(2));
+  if (isPaidInFull(id)) applyPaidDelta(id, -checkinPaid[id]);
+  else {
+    const bal = Number(checkinValues[id]) || 0;
+    if (bal <= 0) return;
+    applyPaidDelta(id, bal);
   }
+  render();
+}
+function setPaidAmount(id, value) {
+  const next = Math.max(0, Number(value) || 0);
+  applyPaidDelta(id, next - (checkinPaid[id] || 0));
   render();
 }
 function submitCheckin() {
@@ -1119,11 +1126,16 @@ function renderCheckin() {
     ${state.cards.map(c => `
       <div class="card">
         <div class="card-row-head" style="margin-bottom:0.6rem;">${cardLogoHtml(c.name)}<p style="font-weight:600; margin:0;">${c.name}</p>
-          <button type="button" class="btn-sm paid-btn ${c.id in checkinPaid ? 'paid' : ''}" onclick="togglePaidInFull('${c.id}')">${c.id in checkinPaid ? `✓ Paid ${fmt(checkinPaid[c.id])}` : 'Paid in full'}</button>
+          <button type="button" class="btn-sm paid-btn ${isPaidInFull(c.id) ? 'paid' : ''}" onclick="togglePaidInFull('${c.id}')">${isPaidInFull(c.id) ? '✓ Paid in full' : 'Paid in full'}</button>
         </div>
-        <label class="field" style="margin-bottom:0;"><span>Current balance</span>
-          <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
-        </label>
+        <div class="checkin-row">
+          <label class="field"><span>Current balance</span>
+            <input type="number" step="0.01" value="${checkinValues[c.id]}" oninput="updateCheckinValue('${c.id}', this.value)" />
+          </label>
+          <label class="field"><span>Paid</span>
+            <input type="number" step="0.01" min="0" inputmode="decimal" placeholder="0" value="${checkinPaid[c.id] || ''}" onchange="setPaidAmount('${c.id}', this.value)" />
+          </label>
+        </div>
       </div>`).join('')}
     ${state.budgets.map(b => `
       <div class="card">
