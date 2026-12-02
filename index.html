@@ -142,6 +142,23 @@
   .checkin-cols .paid-btn.paid { background: rgba(52,199,89,0.15); box-shadow: none; }
   .checkin-cols .checkin-row { flex-direction: column; align-items: stretch; gap: 0.5rem; }
   .checkin-cols .checkin-row input { width: 100%; box-sizing: border-box; min-width: 0; }
+  .seg { display: flex; background: var(--slate-100); border-radius: 0.75rem; padding: 0.2rem; margin-bottom: 1rem; }
+  .seg button { all: unset; flex: 1; text-align: center; padding: 0.45rem 0; font-size: 0.85rem; font-weight: 600; color: var(--slate-500); border-radius: 0.6rem; cursor: pointer; }
+  .seg button.on { background: #fff; color: var(--slate-900); box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+  .wk-scroll { overflow-x: auto; margin: 0 -0.25rem; }
+  .wk-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+  .wk-table th { font-size: 0.68rem; font-weight: 600; color: var(--slate-500); text-align: right; padding: 0.3rem 0.25rem; white-space: nowrap; }
+  .wk-table th:first-child, .wk-table td:first-child { text-align: left; position: sticky; left: 0; background: var(--slate-100); }
+  .wk-table td { text-align: right; padding: 0.4rem 0.25rem; border-top: 1px solid var(--slate-200); vertical-align: top; white-space: nowrap; }
+  .wk-table td:first-child { font-weight: 600; max-width: 4.6rem; overflow: hidden; text-overflow: ellipsis; }
+  .wk-table .bal { display: block; font-weight: 600; }
+  .wk-table .chg { display: block; font-size: 0.68rem; color: var(--slate-400); }
+  .wk-table .chg.up { color: var(--red); } .wk-table .chg.down { color: #1e7a37; }
+  .wk-table tr.grp td { background: var(--slate-200); font-weight: 700; }
+  .wk-table tr.grp td:first-child { background: var(--slate-200); }
+  .wk-table .pd { display: block; font-size: 0.65rem; color: #1e7a37; }
+  .wk-table tr.tot td { border-top: 2px solid var(--slate-200); font-weight: 700; }
+  .wk-table .now { background: rgba(0,113,227,0.08); }
   .mini-card { background: var(--slate-100); border-radius: 0.9rem; padding: 0.75rem; margin-bottom: 0.5rem; }
   .mini-card.has-bal { background: #fff; box-shadow: inset 0 0 0 1.5px var(--slate-200); }
   .mini-card button.link { all: unset; cursor: pointer; display: block; width: 100%; box-sizing: border-box; }
@@ -851,6 +868,90 @@ let checkinBudgets = null;
 let checkinNote = '';
 let checkinPaid = {}; // cardId -> balance before it was marked paid
 let justCheckedInStreak = null;
+let checkinView = 'update';
+let weeksMonthOffset = 0;
+
+/* ---------- weekly progression view ---------- */
+function weekStats(month) {
+  // month: Date for 1st of month. Returns { weeks, rows: {cardId: [{bal, chg}|null per week]} }
+  const y = month.getFullYear(), m = month.getMonth();
+  const dim = new Date(y, m + 1, 0).getDate();
+  const nWeeks = Math.ceil(dim / 7);
+  const key = y + '-' + String(m + 1).padStart(2, '0');
+  const today = todayISO();
+  const isCurrent = key === today.slice(0, 7);
+  const nowWeek = isCurrent ? Math.ceil(Number(today.slice(8, 10)) / 7) : null;
+  const rows = {};
+  for (const c of state.cards) {
+    const hist = state.history.filter(h => h.cardId === c.id).slice().sort((a, b) => a.date.localeCompare(b.date));
+    rows[c.id] = [];
+    for (let w = 1; w <= nWeeks; w++) {
+      const lo = key + '-' + String(7 * (w - 1) + 1).padStart(2, '0');
+      const hi = key + '-' + String(Math.min(dim, 7 * w)).padStart(2, '0');
+      const inWeek = hist.filter(h => h.date >= lo && h.date <= hi);
+      if (!inWeek.length) { rows[c.id].push(null); continue; }
+      const before = hist.filter(h => h.date < lo);
+      const prevBal = before.length ? Number(before[before.length - 1].balance) : null;
+      const bal = Number(inWeek[inWeek.length - 1].balance);
+      const paid = inWeek.reduce((t, h) => t + Number(h.paid || 0), 0);
+      rows[c.id].push({ bal, chg: prevBal == null ? null : +(bal - prevBal + paid).toFixed(2), paid });
+    }
+  }
+  const used = [];
+  for (let w = 1; w <= nWeeks; w++) {
+    if (w <= 4 || state.cards.some(c => rows[c.id][w - 1]) || nowWeek === w) used.push(w);
+  }
+  return { y, m, dim, weeks: used, rows, nowWeek, label: month.toLocaleString('en-US', { month: 'long', year: 'numeric' }) };
+}
+
+function renderCheckinWeeks() {
+  const now = new Date();
+  const month = new Date(now.getFullYear(), now.getMonth() + weeksMonthOffset, 1);
+  const st = weekStats(month);
+  const chgHtml = (v, paid) => v == null ? '<span class="chg">—</span>' + (paid ? `<span class="pd">paid ${fmt(paid)}</span>` : '')
+    : `<span class="chg ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>${paid ? `<span class="pd">paid ${fmt(paid)}</span>` : ''}`;
+  const sumCells = ids => st.weeks.map(w => {
+    const cells = ids.map(id => st.rows[id][w - 1]).filter(Boolean);
+    if (!cells.length) return `<td class="${w === st.nowWeek ? 'now' : ''}"></td>`;
+    const bal = cells.reduce((t, x) => t + x.bal, 0);
+    const chgs = cells.filter(x => x.chg != null);
+    return `<td class="${w === st.nowWeek ? 'now' : ''}"><span class="bal">${fmt(bal)}</span>${chgHtml(chgs.length ? chgs.reduce((t, x) => t + x.chg, 0) : null)}</td>`;
+  }).join('');
+  const monthSpend = ids => {
+    const v = ids.flatMap(id => st.rows[id].filter(x => x && x.chg != null).map(x => x.chg));
+    return v.length ? v.reduce((a, b) => a + b, 0) : null;
+  };
+  const monthCell = ids => { const v = monthSpend(ids); return `<td>${v == null ? '<span class="chg">—</span>' : `<span class="bal" style="color:${v > 0 ? 'var(--red)' : v < 0 ? '#1e7a37' : 'inherit'};">${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}</span>`}</td>`; };
+  const groups = ['bijan', 'kayla'].map(o => {
+    const mine = state.cards.filter(c => (c.owner || inferOwner(c.name)) === o)
+      .sort((x, y) => Number(y.balance) - Number(x.balance) || x.name.localeCompare(y.name));
+    const ids = mine.map(c => c.id);
+    return `<tr class="grp"><td>${o === 'bijan' ? 'Bijan' : 'Kayla'}</td>${sumCells(ids)}${monthCell(ids)}</tr>` +
+      mine.map(c => `<tr><td>${cardDisplayName(c.name)}</td>${st.weeks.map(w => {
+        const x = st.rows[c.id][w - 1];
+        return `<td class="${w === st.nowWeek ? 'now' : ''}">${x ? `<span class="bal">${fmt(x.bal)}</span>${chgHtml(x.chg, x.paid)}` : ''}</td>`;
+      }).join('')}${monthCell([c.id])}</tr>`).join('');
+  }).join('');
+  const allIds = state.cards.map(c => c.id);
+  const total = monthSpend(allIds);
+  return `
+    <div class="card">
+      <div class="row-between" style="margin-bottom:0.5rem;">
+        <button class="btn-sm paid-btn" onclick="weeksMonthOffset--; render()">‹</button>
+        <p style="margin:0; font-weight:700;">${st.label}</p>
+        <button class="btn-sm paid-btn" ${weeksMonthOffset >= 0 ? 'disabled style="opacity:0.3"' : ''} onclick="weeksMonthOffset++; render()">›</button>
+      </div>
+      <p class="label-xs">New spend this month</p>
+      <p class="value-md" style="margin-bottom:0.25rem; ${total > 0 ? 'color:var(--red);' : total < 0 ? 'color:#1e7a37;' : ''}">${total == null ? '—' : (total > 0 ? '+' : '') + fmt(total)}</p>
+      <p class="sub">Balance at each week's check-in, with spend since the last one underneath. Payments logged in check-ins don't count as spend.</p>
+    </div>
+    <div class="card" style="padding:0.75rem 0.4rem;">
+      <div class="wk-scroll"><table class="wk-table">
+        <thead><tr><th></th>${st.weeks.map(w => `<th class="${w === st.nowWeek ? 'now' : ''}">Wk ${w}<br>${st.m + 1}/${7 * (w - 1) + 1}</th>`).join('')}<th>Month</th></tr></thead>
+        <tbody>${groups}<tr class="tot"><td>Total</td>${sumCells(allIds)}${monthCell(allIds)}</tr></tbody>
+      </table></div>
+    </div>`;
+}
 function openCheckinTab() {
   if (!checkinValues) checkinValues = Object.fromEntries(state.cards.map(c => [c.id, c.balance]));
   if (checkinChecking == null) checkinChecking = String(state.checking.balance);
@@ -888,7 +989,7 @@ function submitCheckin() {
   const updatedCards = state.cards.map(c => ({ ...c, balance: Number(checkinValues[c.id] ?? c.balance) || 0 }));
   updatedCards.forEach(c => {
     Object.assign(state.cards.find(x => x.id === c.id), { balance: c.balance });
-    state.history.push({ id: uid(), cardId: c.id, balance: c.balance, date: todayISO() });
+    state.history.push({ id: uid(), cardId: c.id, balance: c.balance, paid: checkinPaid[c.id] || 0, date: todayISO() });
   });
   state.checking.balance = Number(checkinChecking) || 0;
   state.budgets.forEach(b => { b.spent = Number(checkinBudgets[b.id] ?? b.spent) || 0; });
@@ -1173,11 +1274,14 @@ function renderCheckin() {
         Add a credit card first, then come back each week to update balances and get recommendations.
       </div>`;
   }
+  const seg = `<div class="seg"><button class="${checkinView === 'update' ? 'on' : ''}" onclick="checkinView='update'; render()">This week</button><button class="${checkinView === 'weeks' ? 'on' : ''}" onclick="checkinView='weeks'; weeksMonthOffset=0; render()">Week by week</button></div>`;
+  if (checkinView === 'weeks') return `<h1 class="page-title">Weekly Check-in</h1>${seg}${renderCheckinWeeks()}`;
   if (!checkinValues) openCheckinTab();
   const mp = monthProgressStats();
   const savingsPace = savingsPaceThisMonth();
   return `
     <h1 class="page-title">Weekly Check-in</h1>
+    ${seg}
     <div class="grid-2" style="margin-bottom:1.25rem;">
       <div class="card">
         <p class="label-xs">This month</p>
