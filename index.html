@@ -363,11 +363,24 @@ function cardSpendPace(card) {
   return { baseline, projected, pctOver: Math.round((projected / baseline - 1) * 100) };
 }
 
+// Bills are checked off per month: paidMonth holds the month they were last marked paid, so they reset on the 1st.
+function isBillPaid(e) { return e.paidMonth === monthKey(todayISO()); }
+function toggleBillPaid(id) {
+  const x = state.expenses.find(e => e.id === id);
+  x.paidMonth = isBillPaid(x) ? null : monthKey(todayISO());
+  save();
+}
+// Due reminder needed: autodrafted bill with a due day, not already paid for the month it's due in.
+function needsReminder(e) {
+  if (!e.dueDay || e.paidWith) return false;
+  return !(isBillPaid(e) && Number(e.dueDay) >= new Date().getDate());
+}
+
 function upcomingItems(daysAhead) {
   const today = new Date();
   return []
     .concat(state.cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
-    .concat(state.expenses.filter(e => e.dueDay && !e.paidWith).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .concat(state.expenses.filter(needsReminder).map(e => ({ name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
     .filter(d => d.daysUntil <= daysAhead)
     .sort((a, b) => a.daysUntil - b.daysUntil);
 }
@@ -447,7 +460,7 @@ function buildRecommendations(cardsOverride, checkingOverride, budgetsOverride) 
 
   const dueSoon = []
     .concat(cards.filter(c => c.dueDay && Number(c.balance) > 0).map(c => ({ kind: 'card', name: c.name, amount: Number(c.balance), daysUntil: daysUntilDueDay(Number(c.dueDay), today) })))
-    .concat(expenses.filter(e => e.dueDay && !e.paidWith).map(e => ({ kind: 'expense', name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
+    .concat(expenses.filter(needsReminder).map(e => ({ kind: 'expense', name: e.name, amount: Number(e.amount), daysUntil: daysUntilDueDay(Number(e.dueDay), today) })))
     .filter(d => d.daysUntil <= 7)
     .sort((a, b) => a.daysUntil - b.daysUntil);
 
@@ -1039,8 +1052,10 @@ function monthSavePace() {
   if (!spend) return null;
   const income = state.income.reduce((s, i) => s + Number(i.amount) * FREQ_TO_MONTHLY[i.frequency], 0);
   if (income <= 0) return null;
-  const bills = state.expenses.filter(e => !e.paidWith).reduce((s, e) => s + Number(e.amount), 0);
-  return { income, bills, ...spend, fromLastMonth, amount: income - bills - spend.projected };
+  const checkingBills = state.expenses.filter(e => !e.paidWith);
+  const bills = checkingBills.reduce((s, e) => s + Number(e.amount), 0);
+  const billsPaid = checkingBills.filter(isBillPaid).reduce((s, e) => s + Number(e.amount), 0);
+  return { income, bills, billsPaid, ...spend, fromLastMonth, amount: income - bills - spend.projected };
 }
 
 function renderSavePace() {
@@ -1060,7 +1075,8 @@ function renderSavePace() {
       <p style="margin:0.2rem 0 0.6rem; font-size:1.8rem; font-weight:800; color:${short ? 'var(--red)' : '#1e7a37'};">${fmt(Math.abs(p.amount))}</p>
       <div style="display:flex; flex-direction:column; gap:0.25rem;">
         ${line('Income', '+' + fmt(p.income))}
-        ${line('Fixed bills', '−' + fmt(p.bills))}
+        ${line('Bills already paid', '−' + fmt(p.billsPaid))}
+        ${line('Bills still to pay', '−' + fmt(p.bills - p.billsPaid))}
         ${line('Card spend, projected', '−' + fmt(p.projected))}
       </div>
       <p class="sub" style="margin-top:0.6rem;">${p.fromLastMonth ? "Using last month's card spend until your next check-in" : `${fmt(p.spent)} on cards through day ${p.day}`}</p>
@@ -1239,19 +1255,21 @@ function renderBills() {
   const expenses = state.expenses;
   const budgets = state.budgets;
   const total = expenses.reduce((s, e) => s + Number(e.amount), 0);
-  const sorted = expenses.slice().sort((a, b) => (a.dueDay ?? 99) - (b.dueDay ?? 99));
+  const paidTotal = expenses.filter(isBillPaid).reduce((s, e) => s + Number(e.amount), 0);
+  const sorted = expenses.slice().sort((a, b) => isBillPaid(a) - isBillPaid(b) || (a.dueDay ?? 99) - (b.dueDay ?? 99));
   return `
     <div class="row-between"><h1 class="page-title" style="margin:0;">Fixed Expenses</h1><button class="btn-primary btn-sm" onclick="openExpenseForm()">+ Add</button></div>
-    ${expenses.length > 0 ? `<div class="card"><p class="label-xs">Total fixed expenses / month</p><p class="value-lg">${fmt(total)}</p></div>` : ''}
+    ${expenses.length > 0 ? `<div class="card"><p class="label-xs">Total fixed expenses / month</p><p class="value-lg">${fmt(total)}</p><div class="progress"><div style="width:${total > 0 ? Math.min(100, (paidTotal / total) * 100) : 0}%"></div></div><p class="sub">${fmt(paidTotal)} paid this month · ${fmt(total - paidTotal)} left</p></div>` : ''}
     ${expenses.length === 0 ? `
       <div class="empty"><p>No recurring bills yet. Add rent, subscriptions, insurance, and loan payments.</p><button class="btn-primary" onclick="openExpenseForm()">Add your first bill</button></div>` :
       sorted.map(x => {
         const paidCard = x.paidWith ? state.cards.find(c => c.id === x.paidWith) : null;
-        return `<div class="card"><button class="link" onclick="openExpenseForm('${x.id}')">
+        const paid = isBillPaid(x);
+        return `<div class="card" style="display:flex; align-items:center; gap:0.75rem;"><button class="link" style="flex:1; min-width:0;" onclick="openExpenseForm('${x.id}')">
         <div class="row-between" style="margin-bottom:0;">
           <div><p style="font-weight:700; margin:0;">${x.name}</p><p class="sub">${x.category ?? 'Uncategorized'}${paidCard ? ` · charged to ${paidCard.name}` : x.dueDay != null ? ` · due on the ${x.dueDay}${ordinal(x.dueDay)}` : ''}</p></div>
-          <p style="font-weight:700; margin:0;">${fmt(x.amount)}</p>
-        </div></button></div>`;
+          <p style="font-weight:700; margin:0; ${paid ? 'color:var(--slate-400);' : ''}">${fmt(x.amount)}</p>
+        </div></button><button class="btn-sm paid-btn ${paid ? 'paid' : ''}" style="${paid ? '' : 'background:#fff; box-shadow:inset 0 0 0 1px var(--slate-200);'}" onclick="toggleBillPaid('${x.id}')">${paid ? '✓ Paid' : 'Mark paid'}</button></div>`;
       }).join('')}
 
     <div class="row-between" style="margin-top:2rem;">
